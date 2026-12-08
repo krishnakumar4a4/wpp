@@ -51,7 +51,7 @@ pub struct KeywordInfo {
     pub control_guid: GUID,
     pub etw_state: &'static ProviderState,
     #[cfg(feature = "ifr")]
-    pub ifr_state: &'static crate::IFRState,
+    pub ifr_state: &'static crate::IfrState,
 }
 
 /// A marker trait for a keyword.

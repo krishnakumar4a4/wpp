@@ -17,7 +17,7 @@ pub mod ifr;
 pub mod provider;
 
 pub use field::{IntoWppField, WppField};
-pub use ifr::IFRState;
+pub use ifr::IfrState;
 #[doc(hidden)]
 pub use provider::{Keyword, KeywordInfo, assert_keyword};
 pub use provider::{Level, ProviderState};

@@ -432,7 +432,7 @@ fn generate_lifecycle_module(providers: &[Provider]) -> TokenStream {
 ///
 /// - `WPP_GLOBAL_Control` / `WPP_RECORDER_INITIALIZED` (`#[no_mangle]` statics)
 /// - Control block array and helper types
-/// - `STATE: IFRState` — holds auto-log context for trace calls
+/// - `STATE: IfrState` — holds auto-log context for trace calls
 /// - `init_driver(driver_object, registry_path)` — starts driver IFR
 /// - `init()` — starts application IFR in user mode
 /// - `cleanup()` — stops IFR tracing
@@ -541,7 +541,7 @@ fn generate_ifr_module(providers: &[Provider]) -> TokenStream {
             }
 
             static MAIN_CB: ControlBlockArray = ControlBlockArray::new();
-            pub static STATE: ::wpp::ifr::IFRState = ::wpp::ifr::IFRState::new();
+            pub static STATE: ::wpp::ifr::IfrState = ::wpp::ifr::IfrState::new();
 
             /// Returns a mutable pointer to the control block at `idx`.
             #[inline]
@@ -1124,7 +1124,7 @@ mod tests {
                     }
 
                     static MAIN_CB: ControlBlockArray = ControlBlockArray::new();
-                    pub static STATE: ::wpp::ifr::IFRState = ::wpp::ifr::IFRState::new();
+                    pub static STATE: ::wpp::ifr::IfrState = ::wpp::ifr::IfrState::new();
 
                     /// Returns a mutable pointer to the control block at `idx`.
                     #[inline]
