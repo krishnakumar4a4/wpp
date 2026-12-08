@@ -146,6 +146,7 @@ fn build_and_extract_tmf(profile: BuildProfile) -> BuiltFixture {
     cargo
         .arg(format!("+{toolchain}"))
         .arg("build")
+        .arg("--locked")
         .arg("--manifest-path")
         .arg(&manifest_path)
         .arg("--target-dir")

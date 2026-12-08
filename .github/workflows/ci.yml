@@ -65,17 +65,17 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Run workspace tests (default features)
-        run: cargo test --workspace
+      - name: Run unit tests (default features)
+        run: cargo test --locked
 
-      - name: Run workspace tests (ifr)
-        run: cargo test --workspace --features ifr
+      - name: Run unit tests (ifr)
+        run: cargo test --locked --features ifr
 
-      - name: Run workspace tests (kernel_mode)
-        run: cargo test --workspace --features kernel_mode
+      - name: Run unit tests (kernel_mode)
+        run: cargo test --locked --features kernel_mode
 
-      - name: Run workspace tests (all features)
-        run: cargo test --workspace --all-features
+      - name: Run unit tests (all features)
+        run: cargo test --locked --all-features
 
   e2e:
     name: E2E tests
@@ -135,7 +135,7 @@ jobs:
         env:
           WPP_E2E_TOOLCHAIN: nightly
           WPP_E2E_KEEP_ARTIFACTS: "1"
-        run: cargo test -p wpp --test e2e -- --ignored --nocapture
+        run: cargo test --locked -p wpp --test e2e -- --ignored --nocapture
 
       - name: Collect E2E trace artifacts on failure
         if: failure()
