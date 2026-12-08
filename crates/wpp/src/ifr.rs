@@ -165,7 +165,7 @@ unsafe extern "C" {
 
     #[cfg(not(feature = "kernel_mode"))]
     pub fn WppAutoLogStop(WppCb: *mut WPP_PROJECT_CONTROL_BLOCK);
-    
+
     #[doc(hidden)]
     pub fn WppAutoLogTrace(
         AutoLogContext: *mut core::ffi::c_void,
@@ -208,17 +208,18 @@ unsafe extern "C" {
 ///   Kernel-mode initialization requires a driver context.
 /// * Initialization and cleanup must be externally serialized.
 /// * `ifr_state` must point to the IFR module's static `IFRState`.
-/// * `global_control` must point to the `#[no_mangle]` static `WPP_GLOBAL_Control`.
+/// * `global_control` must point to the `#[no_mangle]` static
+///   `WPP_GLOBAL_Control`.
 #[doc(hidden)]
 pub unsafe fn start_ifr(
     control_blocks: *mut WPP_PROJECT_CONTROL_BLOCK,
     driver_obj: *mut core::ffi::c_void,
     reg_path: *const core::ffi::c_void,
     ifr_state: &IFRState,
-    global_control: *mut *mut WPP_PROJECT_CONTROL_BLOCK
+    global_control: *mut *mut WPP_PROJECT_CONTROL_BLOCK,
 ) {
     unsafe {
-        #[cfg(feature = "kernel_mode")] 
+        #[cfg(feature = "kernel_mode")]
         {
             WPP_DRIVER_OBJ = driver_obj;
         }
@@ -237,16 +238,13 @@ pub unsafe fn start_ifr(
 ///
 /// All tracing callers must have stopped, and no initialization or cleanup may
 /// run concurrently. Any driver object supplied at initialization must remain
-/// valid. `global_control` must point to the same `#[no_mangle]` static passed to
-/// [`start_ifr`].
+/// valid. `global_control` must point to the same `#[no_mangle]` static passed
+/// to [`start_ifr`].
 #[doc(hidden)]
-pub unsafe fn stop_ifr(
-    ifr_state: &IFRState,
-    global_control: *mut *mut WPP_PROJECT_CONTROL_BLOCK,
-) {
-    // TODO: Unsetting the auto_log_context doesn't necessarily mean the 
-    // ongoing operations are complete. It only means only new ops cannot be 
-    // started. Handle ongoing ops. Does WppAutoLogStop ensure ongoing 
+pub unsafe fn stop_ifr(ifr_state: &IFRState, global_control: *mut *mut WPP_PROJECT_CONTROL_BLOCK) {
+    // TODO: Unsetting the auto_log_context doesn't necessarily mean the
+    // ongoing operations are complete. It only means only new ops cannot be
+    // started. Handle ongoing ops. Does WppAutoLogStop ensure ongoing
     // operations are completed?
     ifr_state
         .auto_log_context
