@@ -420,6 +420,9 @@ fn expected_primary_info_and_above(pid: u32) -> Vec<String> {
             "[ProviderA]Unsigned variables and custom: u1=Y, u2=60000, u3=4000000000, \
              u4=18000000000000000000, u5=40960, custom=0xdeadbeef",
         ),
+        String::from("[ProviderA]Box fields: value=42, text=boxed"),
+        String::from("[ProviderA]Rc fields: value=-42, text=rc-shared"),
+        String::from("[ProviderA]Arc fields: state=0x00000002(Ready), text=arc-shared"),
         String::from(
             "[ProviderA]Custom enums: byte=0x00000002(Ready), short=0x0000000a(Warning), \
              long=0x00000002(Recovering), implicit=0x00000002(Ready), mixed=0x0000000b(Failed)",
@@ -565,6 +568,9 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
         "ItemListShort(Unknown,Warning=10,Failed=100)",
         "ItemListLong(Offline,Online,Recovering)",
         "ItemListShort(Unknown,Warning=10,Failed)",
+        "Box fields: value=%10!lu!, text=%11!s!",
+        "Rc fields: value=%10!ld!, text=%11!s!",
+        "Arc fields: state=%10!s!, text=%11!s!",
     ] {
         assert!(
             combined_tmf.contains(expected),
