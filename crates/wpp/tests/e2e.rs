@@ -326,6 +326,8 @@ impl<'a> EtwSession<'a> {
             .arg(tmf_dir)
             .arg("-o")
             .arg(&txt_path)
+            .arg("-cp")
+            .arg("utf8")
             .arg("-nosummary");
 
         let output = run_checked(&mut tracefmt, "tracefmt.exe");
