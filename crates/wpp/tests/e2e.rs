@@ -885,6 +885,8 @@ fn parse_tracefmt_line(line: &str) -> Result<ParsedTraceLine, String> {
 }
 
 fn parse_decoded_traces(decoded: &str, expected_pid: u32) -> Vec<String> {
+    // `tracefmt -cp utf8` writes a leading UTF-8 BOM.
+    let decoded = decoded.strip_prefix('\u{feff}').unwrap_or(decoded);
     let mut lines = Vec::new();
     for raw in decoded.lines() {
         let trimmed = raw.trim_end_matches('\r');
@@ -927,6 +929,14 @@ fn assert_no_decode_errors_rejects_missing_format_info() {
         "[0]0064.0001::12/02/2026-07:08:32.717 No Format Information found for GUID",
         "test",
     );
+}
+
+#[test]
+fn parse_decoded_traces_strips_leading_utf8_bom() {
+    let decoded =
+        "\u{feff}[1]0F38.1B8C::12/11/2026-05:10:25.827 [ProviderA]E2E app started, pid=3896\r\n";
+    let lines = parse_decoded_traces(decoded, 0x0F38);
+    assert_eq!(lines, vec!["[ProviderA]E2E app started, pid=3896"]);
 }
 
 #[test]
