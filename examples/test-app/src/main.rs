@@ -185,29 +185,27 @@ fn main() -> Result<(), &'static str> {
         u5
     );
 
-    // Trace CStr, owned String, and borrowed &str alongside smart-pointer fields.
+    // Trace CStr, owned String, and borrowed &str alongside smart-pointer
+    // fields.
     let boxed = Box::new(42_u32);
     let boxed_text = Box::<CStr>::from(c"boxed");
     trace!(
-        INFO, VARIABLES,
-        "Box fields: value={}, text={}",
-        &boxed, &boxed_text
+        INFO,
+        VARIABLES, "Box fields: value={}, text={}", &boxed, &boxed_text
     );
 
     let shared = Rc::new(-42_i32);
     let shared_text = String::from("rc-shared");
     trace!(
-        INFO, VARIABLES,
-        "Rc fields: value={}, text={}",
-        &shared, shared_text
+        INFO,
+        VARIABLES, "Rc fields: value={}, text={}", &shared, shared_text
     );
 
     let atomic_shared = Arc::new(SampleByteState::Ready);
     let atomic_shared_text: &str = "arc-shared";
     trace!(
-        INFO, VARIABLES,
-        "Arc fields: state={}, text={}",
-        &atomic_shared, atomic_shared_text
+        INFO,
+        VARIABLES, "Arc fields: state={}, text={}", &atomic_shared, atomic_shared_text
     );
 
     // Custom enum fields
