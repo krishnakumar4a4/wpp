@@ -193,22 +193,22 @@ fn main() {
     let boxed = Box::new(42_u32);
     let boxed_text = Box::<CStr>::from(c"boxed");
     trace!(
-        INFO,
-        VARIABLES, "Box fields: value={}, text={}", &boxed, &boxed_text
+        Info,
+        Variables, "Box fields: value={}, text={}", &boxed, &boxed_text
     );
 
     let shared = Rc::new(-42_i32);
     let shared_text = String::from("rc-shared");
     trace!(
-        INFO,
-        VARIABLES, "Rc fields: value={}, text={}", &shared, shared_text
+        Info,
+        Variables, "Rc fields: value={}, text={}", &shared, shared_text
     );
 
     let atomic_shared = Arc::new(SampleByteState::Ready);
     let atomic_shared_text: &str = "arc-shared";
     trace!(
-        INFO,
-        VARIABLES, "Arc fields: state={}, text={}", &atomic_shared, atomic_shared_text
+        Info,
+        Variables, "Arc fields: state={}, text={}", &atomic_shared, atomic_shared_text
     );
 
     // Custom derived enum fields.
