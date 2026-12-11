@@ -6,7 +6,11 @@
 #![feature(codeview_annotation)]
 #![feature(core_os)]
 
-use std::ffi::CString;
+use std::{
+    ffi::{CStr, CString},
+    rc::Rc,
+    sync::Arc,
+};
 
 use ProviderA::Keyword::*;
 use ProviderB::Keyword::*;
@@ -182,6 +186,29 @@ fn main() {
         u4,
         u5,
         custom_field
+    );
+
+    // Trace CStr, owned String, and borrowed &str alongside smart-pointer
+    // fields.
+    let boxed = Box::new(42_u32);
+    let boxed_text = Box::<CStr>::from(c"boxed");
+    trace!(
+        Info,
+        Variables, "Box fields: value={}, text={}", &boxed, &boxed_text
+    );
+
+    let shared = Rc::new(-42_i32);
+    let shared_text = String::from("rc-shared");
+    trace!(
+        Info,
+        Variables, "Rc fields: value={}, text={}", &shared, shared_text
+    );
+
+    let atomic_shared = Arc::new(SampleByteState::Ready);
+    let atomic_shared_text: &str = "arc-shared";
+    trace!(
+        Info,
+        Variables, "Arc fields: state={}, text={}", &atomic_shared, atomic_shared_text
     );
 
     // Custom derived enum fields.

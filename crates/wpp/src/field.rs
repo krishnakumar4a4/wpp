@@ -3,7 +3,7 @@
 
 //! Trait implemented by types that can be serialized into ETW event data.
 
-use alloc::ffi::CString;
+use alloc::{boxed::Box, ffi::CString, rc::Rc, sync::Arc};
 use core::ffi::CStr;
 
 use crate::GUID;
@@ -35,6 +35,36 @@ impl<T: WppField + ?Sized> WppField for &T {
     #[inline]
     fn as_bytes(&self) -> &[u8] {
         T::as_bytes(*self)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Box<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self.as_ref())
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Rc<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self.as_ref())
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Arc<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self.as_ref())
     }
 }
 
