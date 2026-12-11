@@ -30,6 +30,12 @@ Each example is built separately from its own directory with `cargo +nightly bui
 * [test-app](./examples/test-app): Rust console application tracing
   through ETW.
 
+## Local CI Checks
+
+Run `make all` (or just `make`) to run all CI checks. Individual targets are
+`fmt`, `clippy`, `test`, `build`, and `e2e`. The `test` target runs all four
+unit-test feature configurations, and `build` builds all three examples.
+
 ## End-to-End Tests
 
 `crates/wpp/tests/e2e.rs` builds a dedicated standalone nightly fixture
