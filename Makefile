@@ -14,9 +14,9 @@ clippy:
 	cargo +nightly clippy --locked --workspace --all-targets --features ifr -- -D warnings
 	cargo +nightly clippy --locked --workspace --all-targets --features kernel_mode -- -D warnings
 	cargo +nightly clippy --locked --workspace --all-targets --all-features -- -D warnings
-	cargo +nightly clippy --locked --manifest-path examples/kmdf-driver/Cargo.toml --all-targets --all-features -- -D warnings
-	cargo +nightly clippy --locked --manifest-path examples/umdf-driver/Cargo.toml --all-targets --all-features -- -D warnings
-	cargo +nightly clippy --locked --manifest-path examples/test-app/Cargo.toml --all-targets --all-features -- -D warnings
+	cd examples/kmdf-driver && cargo +nightly clippy --locked --all-targets --all-features -- -D warnings
+	cd examples/umdf-driver && cargo +nightly clippy --locked --all-targets --all-features -- -D warnings
+	cd examples/test-app && cargo +nightly clippy --locked --all-targets --all-features -- -D warnings
 	cargo +nightly clippy --locked --manifest-path crates/wpp/tests/fixtures/test-app/Cargo.toml --all-targets --all-features -- -D warnings
 
 test:
