@@ -129,8 +129,7 @@ fn main() {
         ""
     );
 
-    // Signed and unsigned literals (ASCII chars for i8/u8 which format with
-    // !c!).
+    // Signed and unsigned literals, including byte values rendered as decimals.
     trace!(
         Info,
         Literals,
@@ -145,7 +144,7 @@ fn main() {
         Info,
         Literals,
         "Unsigned literals: u8={}, u16={}, u32={}, u64={}, usize={}",
-        b'Z',
+        130_u8,
         60_000_u16,
         4_000_000_000_u32,
         18_000_000_000_000_000_000_u64,
@@ -158,7 +157,7 @@ fn main() {
     let v3: i32 = -320_000;
     let v4: i64 = -64_000_000_000;
     let v5: isize = -42;
-    let u1: u8 = b'Y';
+    let u1: u8 = 255;
     let u2: u16 = 60_000;
     let u3: u32 = 4_000_000_000;
     let u4: u64 = 18_000_000_000_000_000_000;

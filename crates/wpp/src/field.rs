@@ -89,9 +89,14 @@ macro_rules! impl_wpp_field {
     };
 }
 
+// This macro implements the WppField trait for primitive types with their
+// corresponding type name and format specifier derived from defaultwpp.ini.
+// There are few differences with actual defaultwpp.ini definitions
+//  1. The u8 type uses the !u! format specifier instead of !c! to display it as
+//     an unsigned decimal value rather than a character.
 impl_wpp_field! {
     i8    => ("ItemChar", "!c!"),
-    u8    => ("ItemUChar", "!c!"),
+    u8    => ("ItemUChar", "!u!"),
     i16   => ("ItemShort", "!hd!"),
     u16   => ("ItemShort", "!hu!"),
     i32   => ("ItemLong", "!ld!"),
@@ -102,7 +107,6 @@ impl_wpp_field! {
     bool  => ("ItemListByte(false,true)", "!s!"),
     usize => ("ItemULongLong", "!I64u!"), // TODO: on 32 bit machines, this will be 4 bytes, handle it accordingly
     isize => ("ItemLongLong", "!I64d!"),
-    // &[i8] => ("ItemListByte", "!s!"),
 }
 
 impl WppField for CStr {
