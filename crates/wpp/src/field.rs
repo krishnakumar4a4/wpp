@@ -44,7 +44,7 @@ impl<T: WppField + ?Sized> WppField for Box<T> {
 
     #[inline]
     fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self.as_ref())
+        T::as_bytes(self)
     }
 }
 
@@ -54,7 +54,7 @@ impl<T: WppField + ?Sized> WppField for Rc<T> {
 
     #[inline]
     fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self.as_ref())
+        T::as_bytes(self)
     }
 }
 
@@ -64,7 +64,7 @@ impl<T: WppField + ?Sized> WppField for Arc<T> {
 
     #[inline]
     fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self.as_ref())
+        T::as_bytes(self)
     }
 }
 
