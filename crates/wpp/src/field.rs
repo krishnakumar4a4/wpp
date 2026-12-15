@@ -94,8 +94,10 @@ macro_rules! impl_wpp_field {
 // There are few differences with actual defaultwpp.ini definitions
 //  1. The u8 type uses the !u! format specifier instead of !c! to display it as
 //     an unsigned decimal value rather than a character.
+//  2. The i8 type uses the !u! format specifier to display it as an unsigned
+//     decimal value as there is no equivalent signed 8-bit format specifier.
 impl_wpp_field! {
-    i8    => ("ItemChar", "!c!"),
+    i8    => ("ItemChar", "!u!"),
     u8    => ("ItemUChar", "!u!"),
     i16   => ("ItemShort", "!hd!"),
     u16   => ("ItemShort", "!hu!"),

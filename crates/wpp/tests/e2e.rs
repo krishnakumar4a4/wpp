@@ -408,14 +408,15 @@ fn expected_primary_info_and_above(pid: u32) -> Vec<String> {
              cstr=c-lit, cstring=c-owned, str=str-slice, owned=owned-str, empty=[<NULL>]",
         ),
         String::from(
-            "[ProviderA]Signed literals: i8=A, i16=-1600, i32=-320000, i64=-64000000000, isize=-42",
+            "[ProviderA]Signed literals: i8=65, i16=-1600, i32=-320000, i64=-64000000000, \
+             isize=-42",
         ),
         String::from(
             "[ProviderA]Unsigned literals: u8=130, u16=60000, u32=4000000000, \
              u64=18000000000000000000, usize=40960",
         ),
         String::from(
-            "[ProviderA]Signed variables and ref: v1=B, v2=-1600, v3=-320000, v4=-64000000000, \
+            "[ProviderA]Signed variables and ref: v1=66, v2=-1600, v3=-320000, v4=-64000000000, \
              v5=-42, ref_v3=-320000",
         ),
         String::from(
@@ -569,7 +570,7 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
         "ItemListShort(Unknown,Warning=10,Failed=100)",
         "ItemListLong(Offline,Online,Recovering)",
         "ItemListShort(Unknown,Warning=10,Failed)",
-        "Signed literals: i8=%10!c!, i16=%11!hd!",
+        "Signed literals: i8=%10!u!, i16=%11!hd!",
         "Unsigned literals: u8=%10!u!, u16=%11!hu!",
         "Box fields: value=%10!lu!, text=%11!s!",
         "Rc fields: value=%10!ld!, text=%11!s!",
