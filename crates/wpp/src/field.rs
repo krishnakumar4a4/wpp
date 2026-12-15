@@ -90,12 +90,16 @@ macro_rules! impl_wpp_field {
 }
 
 // This macro implements the WppField trait for primitive types with their
-// corresponding type name and format specifier derived from defaultwpp.ini.
-// There are few differences with actual defaultwpp.ini definitions
+// corresponding type names and format specifiers derived from defaultwpp.ini.
+// There are a few differences from the actual defaultwpp.ini definitions:
 //  1. The u8 type uses the !u! format specifier instead of !c! to display it as
 //     an unsigned decimal value rather than a character.
 //  2. The i8 type uses the !u! format specifier to display it as an unsigned
-//     decimal value as there is no equivalent signed 8-bit format specifier.
+//     decimal value because there is no equivalent signed 8-bit format
+//     specifier that works with all decoders. The !hhd! format specifier works
+//     only with UCRT-based decoders, including modern versions of tracefmt,
+//     TDH, TraceView, !wmitrace, and !wdfkd, but not with legacy msvcrt-linked
+//     decoders such as rcdrkd.
 impl_wpp_field! {
     i8    => ("ItemChar", "!u!"),
     u8    => ("ItemUChar", "!u!"),
