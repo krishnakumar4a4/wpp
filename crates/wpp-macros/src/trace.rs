@@ -314,48 +314,29 @@ fn err_span(msg: &str, span: proc_macro2::Span) -> syn::Error {
 }
 
 fn annotation_argument_prefix(arg: &Expr) -> String {
-    if let Some(ch) = char_literal(arg)
-        && ch == ','
-    {
-        return String::from("'\\u{2c}', ");
-    }
-
     let mut expression = quote!(#arg).to_string();
     if is_c_string_literal(arg) && expression.starts_with('c') {
         expression.remove(0);
     }
 
-    // `tracepdb.exe` writes TMF files using the system ANSI code page, so
-    // non-ASCII characters in stringified expressions (such as Unicode `char`
-    // literals) would otherwise produce invalid UTF-8 or `'?'` in extracted
-    // `.tmf` files.
-    if !expression.is_ascii() {
-        let mut escaped = String::with_capacity(expression.len());
+    // Match `tracewpp`: replace `,` with `.` so embedded commas cannot split
+    // the TMF `<name>, <type> -- <id>` field delimiter, and flatten literal
+    // newlines to spaces. Also escape non-ASCII characters because
+    // `tracepdb.exe` writes TMF files using the system ANSI code page.
+    if expression.contains([',', '\r', '\n']) || !expression.is_ascii() {
+        let mut sanitized = String::with_capacity(expression.len());
         for ch in expression.chars() {
-            if ch.is_ascii() {
-                escaped.push(ch);
-            } else {
-                for esc in ch.escape_unicode() {
-                    escaped.push(esc);
-                }
+            match ch {
+                ',' => sanitized.push('.'),
+                '\r' | '\n' => sanitized.push(' '),
+                ch if ch.is_ascii() => sanitized.push(ch),
+                ch => sanitized.extend(ch.escape_unicode()),
             }
         }
-        expression = escaped;
+        expression = sanitized;
     }
 
     format!("{expression}, ")
-}
-
-fn char_literal(expr: &Expr) -> Option<char> {
-    match expr {
-        Expr::Group(group) => char_literal(&group.expr),
-        Expr::Paren(paren) => char_literal(&paren.expr),
-        Expr::Lit(expr_lit) => match &expr_lit.lit {
-            Lit::Char(lit_char) => Some(lit_char.value()),
-            _ => None,
-        },
-        _ => None,
-    }
 }
 
 fn is_c_string_literal(expr: &Expr) -> bool {
@@ -742,7 +723,7 @@ mod tests {
     }
 
     #[test]
-    fn annotation_prefix_escapes_non_ascii_and_comma_char_literals() {
+    fn annotation_prefix_sanitizes_commas_newlines_and_non_ascii() {
         let accented: Expr = syn::parse_str("'é'").unwrap();
         assert_eq!(annotation_argument_prefix(&accented), "'\\u{e9}', ");
 
@@ -750,7 +731,19 @@ mod tests {
         assert_eq!(annotation_argument_prefix(&emoji_ref), "& '\\u{1f600}', ");
 
         let comma: Expr = syn::parse_str("','").unwrap();
-        assert_eq!(annotation_argument_prefix(&comma), "'\\u{2c}', ");
+        assert_eq!(annotation_argument_prefix(&comma), "'.', ");
+
+        let comma_ref: Expr = syn::parse_str("&','").unwrap();
+        assert_eq!(annotation_argument_prefix(&comma_ref), "& '.', ");
+
+        let string_comma: Expr = syn::parse_str("\"a, b\"").unwrap();
+        assert_eq!(annotation_argument_prefix(&string_comma), "\"a. b\", ");
+
+        let call_comma: Expr = syn::parse_str("helper(a, b)").unwrap();
+        assert_eq!(annotation_argument_prefix(&call_comma), "helper (a . b), ");
+
+        let multiline_raw: Expr = syn::parse_str("r\"a\nb\"").unwrap();
+        assert_eq!(annotation_argument_prefix(&multiline_raw), "r\"a b\", ");
 
         let ascii: Expr = syn::parse_str("'A'").unwrap();
         assert_eq!(annotation_argument_prefix(&ascii), "'A', ");
