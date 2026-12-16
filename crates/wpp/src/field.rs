@@ -139,7 +139,8 @@ impl WppField for CString {
 /// WPP's `ItemPWString` wire format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WppChar {
-    // [byte_len_lo, byte_len_hi, utf16_0_lo, utf16_0_hi, utf16_1_lo, utf16_1_hi]
+    // [byte_len_lo, byte_len_hi, utf16_0_lo, utf16_0_hi, utf16_1_lo,
+    // utf16_1_hi]
     bytes: [u8; 6],
     len: u8,
 }
