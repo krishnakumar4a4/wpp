@@ -128,6 +128,23 @@ fn main() -> Result<(), &'static str> {
         Literals, "Flags: initialized={}, safe_mode={}, build={}", true, false, c"safe-rust"
     );
 
+    // Unicode scalar values (`char` and `&char`), including ASCII, BMP,
+    // supplementary-plane surrogate pairs, comma literal, and NUL followed by
+    // another field.
+    let emoji = '😀';
+    trace!(
+        Info,
+        Literals,
+        "Chars: ascii={}, accented={}, cjk={}, emoji={}, comma={}, nul=[{}], after={}",
+        'A',
+        'é',
+        '中',
+        &emoji,
+        ',',
+        '\0',
+        42_u32
+    );
+
     // Signed integer widths.
     trace!(
         Info,

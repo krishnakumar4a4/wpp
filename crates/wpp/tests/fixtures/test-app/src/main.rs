@@ -129,6 +129,21 @@ fn main() {
         ""
     );
 
+    // Unicode scalar values (`char` and `&char`), including ASCII, BMP,
+    // supplementary-plane surrogate pairs, and NUL followed by another field.
+    let emoji = '😀';
+    trace!(
+        Info,
+        Literals,
+        "Chars: ascii={}, accented={}, cjk={}, emoji={}, nul=[{}], after={}",
+        'A',
+        'é',
+        '中',
+        &emoji,
+        '\0',
+        42_u32
+    );
+
     // Signed and unsigned literals, including byte values rendered as decimals.
     trace!(
         Info,

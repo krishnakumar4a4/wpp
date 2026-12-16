@@ -314,12 +314,48 @@ fn err_span(msg: &str, span: proc_macro2::Span) -> syn::Error {
 }
 
 fn annotation_argument_prefix(arg: &Expr) -> String {
+    if let Some(ch) = char_literal(arg)
+        && ch == ','
+    {
+        return String::from("'\\u{2c}', ");
+    }
+
     let mut expression = quote!(#arg).to_string();
     if is_c_string_literal(arg) && expression.starts_with('c') {
         expression.remove(0);
     }
 
+    // `tracepdb.exe` writes TMF files using the system ANSI code page, so
+    // non-ASCII characters in stringified expressions (such as Unicode `char`
+    // literals) would otherwise produce invalid UTF-8 or `'?'` in extracted
+    // `.tmf` files.
+    if !expression.is_ascii() {
+        let mut escaped = String::with_capacity(expression.len());
+        for ch in expression.chars() {
+            if ch.is_ascii() {
+                escaped.push(ch);
+            } else {
+                for esc in ch.escape_unicode() {
+                    escaped.push(esc);
+                }
+            }
+        }
+        expression = escaped;
+    }
+
     format!("{expression}, ")
+}
+
+fn char_literal(expr: &Expr) -> Option<char> {
+    match expr {
+        Expr::Group(group) => char_literal(&group.expr),
+        Expr::Paren(paren) => char_literal(&paren.expr),
+        Expr::Lit(expr_lit) => match &expr_lit.lit {
+            Lit::Char(lit_char) => Some(lit_char.value()),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn is_c_string_literal(expr: &Expr) -> bool {
@@ -703,6 +739,21 @@ mod tests {
     fn annotation_prefix_preserves_other_expressions() {
         let expression: Expr = syn::parse_str("value").unwrap();
         assert_eq!(annotation_argument_prefix(&expression), "value, ");
+    }
+
+    #[test]
+    fn annotation_prefix_escapes_non_ascii_and_comma_char_literals() {
+        let accented: Expr = syn::parse_str("'é'").unwrap();
+        assert_eq!(annotation_argument_prefix(&accented), "'\\u{e9}', ");
+
+        let emoji_ref: Expr = syn::parse_str("&'😀'").unwrap();
+        assert_eq!(annotation_argument_prefix(&emoji_ref), "& '\\u{1f600}', ");
+
+        let comma: Expr = syn::parse_str("','").unwrap();
+        assert_eq!(annotation_argument_prefix(&comma), "'\\u{2c}', ");
+
+        let ascii: Expr = syn::parse_str("'A'").unwrap();
+        assert_eq!(annotation_argument_prefix(&ascii), "'A', ");
     }
 
     fn assert_path_eq(actual: &Path, expected: &str) {
