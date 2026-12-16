@@ -3,20 +3,23 @@
 
 //! Trait implemented by types that can be serialized into ETW event data.
 
-use alloc::{boxed::Box, ffi::CString, rc::Rc, sync::Arc};
+use alloc::{boxed::Box, ffi::CString, rc::Rc, string::String, sync::Arc};
 use core::ffi::CStr;
 
-use crate::GUID;
+use crate::{
+    GUID,
+    etw::{BorrowedDescriptor, DescriptorBlock},
+};
 
 /// A field whose WPP wire representation can be borrowed directly.
 ///
 /// The associated constants are resolved during monomorphization, allowing
 /// `codeview_annotation` to emit the concrete type name into the PDB.
 ///
-/// The returned bytes must match [`Self::TYPE_NAME`] and [`Self::FORMAT_SPEC`].
-/// Implementations may expose a stored field rather than the whole object.
-/// Any implementation using raw memory must uphold Rust's slice validity
-/// requirements, including never exposing uninitialized padding.
+/// The payload and its framing must match [`Self::TYPE_NAME`] and
+/// [`Self::FORMAT_SPEC`]. Implementations may expose a stored field rather than
+/// the whole object. Any implementation using raw memory must uphold Rust's
+/// slice validity requirements, including never exposing uninitialized padding.
 pub trait WppField {
     /// The WPP reader type used to decode this field from the event payload.
     const TYPE_NAME: &'static str;
@@ -24,8 +27,15 @@ pub trait WppField {
     /// The WPP printf-style specifier used to render this field.
     const FORMAT_SPEC: &'static str;
 
-    /// Returns the raw event data as a byte slice for ETW serialization.
+    /// Returns the payload bytes, excluding any separately emitted length
+    /// prefix.
     fn as_bytes(&self) -> &[u8];
+
+    #[doc(hidden)]
+    #[inline]
+    fn descriptors<'a>(&'a self, _prefix: &'a mut [u8; 2]) -> impl DescriptorBlock + 'a {
+        [BorrowedDescriptor::new(self.as_bytes())]
+    }
 }
 
 impl<T: WppField + ?Sized> WppField for &T {
@@ -35,6 +45,41 @@ impl<T: WppField + ?Sized> WppField for &T {
     #[inline]
     fn as_bytes(&self) -> &[u8] {
         T::as_bytes(*self)
+    }
+    
+    #[inline]
+    fn descriptors<'a>(&'a self, prefix: &'a mut [u8; 2]) -> impl DescriptorBlock + 'a {
+        T::descriptors(*self, prefix)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Box<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Rc<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Arc<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
     }
 }
 
@@ -132,6 +177,47 @@ impl WppField for CString {
     #[inline]
     fn as_bytes(&self) -> &[u8] {
         CString::as_bytes_with_nul(self)
+    }
+}
+
+impl WppField for str {
+    const FORMAT_SPEC: &'static str = "!s!";
+    const TYPE_NAME: &'static str = "ItemPString";
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        str::as_bytes(self)
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prefix: &'a mut [u8; 2]) -> impl DescriptorBlock + 'a {
+        let mut len = self.len();
+        if len > u16::MAX as usize {
+            len = u16::MAX as usize;
+            while !self.is_char_boundary(len) {
+                len -= 1;
+            }
+        }
+        *prefix = (len as u16).to_le_bytes();
+        [
+            BorrowedDescriptor::new(prefix),
+            BorrowedDescriptor::new(&self.as_bytes()[..len]),
+        ]
+    }
+}
+
+impl WppField for String {
+    const FORMAT_SPEC: &'static str = <str as WppField>::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = <str as WppField>::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        String::as_bytes(self)
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prefix: &'a mut [u8; 2]) -> impl DescriptorBlock + 'a {
+        self.as_str().descriptors(prefix)
     }
 }
 
@@ -391,32 +477,12 @@ const fn fnv1a_64_update(mut hash: u64, bytes: &[u8]) -> u64 {
 
 /// Converts a value into a type that implements [`WppField`].
 ///
-/// For `&str` and `String`, this produces a null-terminated `CString`.
 /// For `f32`, this produces an `f64`.
 /// Types that already implement `WppField`, including references to fields,
 /// pass through unchanged.
 pub trait IntoWppField {
     type Output: WppField;
     fn into_wpp_field(self) -> Self::Output;
-}
-
-// TODO: Can't we directly implement WppField on &str?
-impl IntoWppField for &str {
-    type Output = CString;
-
-    #[inline]
-    fn into_wpp_field(self) -> CString {
-        CString::new(self).unwrap_or_default()
-    }
-}
-
-impl IntoWppField for alloc::string::String {
-    type Output = CString;
-
-    #[inline]
-    fn into_wpp_field(self) -> CString {
-        CString::new(self).unwrap_or_default()
-    }
 }
 
 impl IntoWppField for f32 {

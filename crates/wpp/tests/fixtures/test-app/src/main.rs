@@ -119,14 +119,17 @@ fn main() {
     trace!(
         Info,
         Literals,
-        "Flags and strings: ok={}, fail={}, cstr={}, cstring={}, str={}, owned={}, empty=[{}]",
+        "Flags and strings: ok={}, fail={}, cstr={}, cstring={}, str={}, owned={}, empty=[{}], \
+         embedded={}, tail={}",
         true,
         false,
         c"c-lit",
         owned_cstr,
         "str-slice",
         owned_str,
-        ""
+        "",
+        String::from("before\0after").as_str(),
+        42_u32
     );
 
     // Signed and unsigned literals, including byte values rendered as decimals.

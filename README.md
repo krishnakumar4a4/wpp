@@ -9,9 +9,9 @@ WPP software tracing for Rust Windows drivers.
 * [wpp-macros](./crates/wpp-macros): `wpp_control_guids!`, `WppField`, and the
   `trace!` macro.
 
-The `kernel_mode` feature selects kernel ETW APIs and IFR support. Without this
-feature, the runtime uses user-mode ETW APIs from `onecore_apiset`, and the
-generated tracing code omits IFR, which is only available in kernel mode.
+The `kernel_mode` feature selects kernel ETW APIs; otherwise the runtime uses
+user-mode ETW APIs from `onecore_apiset`. The separate `ifr` feature enables
+recorder calls, supporting up to 32 payload segments per event.
 
 Applications expanding tracing macros that emit PDB annotations currently require
 nightly Rust and `#![feature(codeview_annotation)]`. Building and testing the

@@ -204,6 +204,59 @@ unsafe extern "C" {
     ) -> *mut core::ffi::c_void;
 }
 
+#[cfg(feature = "ifr")]
+mod dispatch {
+    use core::{ffi::c_void, ptr};
+
+    use super::WppAutoLogTrace;
+    use crate::{GUID, etw::EVENT_DATA_DESCRIPTOR};
+
+    // Generate each native call once, not once per trace site.
+    macro_rules! writers {
+        ($($name:ident: $n:literal),+) => {
+            pub(crate) const MAX_SEGMENTS: usize = [$($n),+].len() - 1;
+
+            /// # Safety
+            /// `context` must be a live recorder and all segments readable during the call.
+            #[doc(hidden)]
+            #[inline]
+            pub unsafe fn write(context: *mut c_void, level: u8, flags: u32, guid: &mut GUID,
+                id: u16, segments: &[EVENT_DATA_DESCRIPTOR]) -> i32 {
+                match segments.len() {
+                    $($n => unsafe { $name(context, level, flags, guid, id,
+                        segments.first_chunk::<$n>().unwrap()) },)+
+                    _ => unreachable!("unsupported IFR segment count"),
+                }
+            }
+            writers!(@impl []; $($name: $n),+);
+        };
+        (@impl [$($i:literal),*]; $name:ident: $n:literal $(, $next:ident: $rest:literal)*) => {
+            #[inline(never)]
+            unsafe fn $name(context: *mut c_void, level: u8, flags: u32, guid: &mut GUID,
+                id: u16, _args: &[EVENT_DATA_DESCRIPTOR; $n]) -> i32 {
+                unsafe { WppAutoLogTrace(context, level, flags, ptr::from_mut(guid).cast(), id,
+                    $(_args[$i].Ptr as *const c_void, _args[$i].Size as usize,)*
+                    ptr::null::<c_void>()) }
+            }
+            writers!(@impl [$($i,)* $n]; $($next: $rest),*);
+        };
+        (@impl [$($i:literal),*];) => {};
+    }
+
+    writers!(
+        w0: 0, w1: 1, w2: 2, w3: 3, w4: 4, w5: 5, w6: 6, w7: 7, w8: 8,
+        w9: 9, w10: 10, w11: 11, w12: 12, w13: 13, w14: 14, w15: 15, w16: 16,
+        w17: 17, w18: 18, w19: 19, w20: 20, w21: 21, w22: 22, w23: 23, w24: 24,
+        w25: 25, w26: 26, w27: 27, w28: 28, w29: 29, w30: 30, w31: 31, w32: 32
+    );
+}
+
+#[cfg(feature = "ifr")]
+pub(crate) use dispatch::MAX_SEGMENTS;
+#[cfg(feature = "ifr")]
+#[doc(hidden)]
+pub use dispatch::write;
+
 // -- Lifecycle: start / stop --------------------------------------------------
 
 /// Starts IFR auto-log recording and stores the auto-log context in `IfrState`.

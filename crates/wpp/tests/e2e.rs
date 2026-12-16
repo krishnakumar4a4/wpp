@@ -402,10 +402,9 @@ fn expected_primary_info_and_above(pid: u32) -> Vec<String> {
         String::from("[ProviderA]Error occurred status=-1"),
         String::from("[ProviderA]Warning threshold=80"),
         String::from(
-            // tracefmt.exe formats an empty null-terminated ItemString as
-            // `<NULL>`.
             "[ProviderA]Flags and strings: ok=0x00000001(true), fail=0x00000000(false), \
-             cstr=c-lit, cstring=c-owned, str=str-slice, owned=owned-str, empty=[<NULL>]",
+             cstr=c-lit, cstring=c-owned, str=str-slice, owned=owned-str, empty=[<NULL>], \
+             embedded=before, tail=42",
         ),
         String::from(
             "[ProviderA]Signed literals: i8=65, i16=-1600, i32=-320000, i64=-64000000000, \
@@ -565,6 +564,7 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
         "ItemLongLong",
         "ItemULongLong",
         "ItemString",
+        "ItemPString",
         "ItemListByte(false,true)",
         "ItemListByte(Unknown,Starting,Ready)",
         "ItemListShort(Unknown,Warning=10,Failed=100)",
