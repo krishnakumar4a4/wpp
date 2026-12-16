@@ -179,3 +179,17 @@ fn borrowed_primitive_preserves_encoding() {
     let field: &u32 = (&value).into_wpp_field();
     assert_eq!(field.as_bytes(), &value.to_ne_bytes());
 }
+
+#[test]
+fn chars_encode_as_counted_utf16le_fields() {
+    let owned = 'é'.into_wpp_field();
+    assert_eq!(owned.as_bytes(), &[0x02, 0x00, 0xE9, 0x00]);
+    assert_eq!((&'é').into_wpp_field(), owned);
+
+    let supplementary = '😀'.into_wpp_field();
+    assert_eq!(
+        supplementary.as_bytes(),
+        &[0x04, 0x00, 0x3D, 0xD8, 0x00, 0xDE]
+    );
+    assert_eq!((&'😀').into_wpp_field(), supplementary);
+}

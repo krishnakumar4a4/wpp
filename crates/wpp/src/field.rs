@@ -135,6 +135,47 @@ impl WppField for CString {
     }
 }
 
+/// Stack-allocated UTF-16LE counted string encoding of a Rust [`char`] for
+/// WPP's `ItemPWString` wire format.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WppChar {
+    // [byte_len_lo, byte_len_hi, utf16_0_lo, utf16_0_hi, utf16_1_lo,
+    // utf16_1_hi]
+    bytes: [u8; 6],
+    len: u8,
+}
+
+impl WppChar {
+    #[inline]
+    fn from_char(value: char) -> Self {
+        let mut units = [0u16; 2];
+        let encoded = value.encode_utf16(&mut units);
+        let byte_len = (encoded.len() * 2) as u16;
+
+        let mut bytes = [0u8; 6];
+        bytes[0..2].copy_from_slice(&byte_len.to_le_bytes());
+        bytes[2..4].copy_from_slice(&encoded[0].to_le_bytes());
+        if encoded.len() == 2 {
+            bytes[4..6].copy_from_slice(&encoded[1].to_le_bytes());
+        }
+
+        Self {
+            bytes,
+            len: 2 + byte_len as u8,
+        }
+    }
+}
+
+impl WppField for WppChar {
+    const FORMAT_SPEC: &'static str = "!s!";
+    const TYPE_NAME: &'static str = "ItemPWString";
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
+}
+
 /// Fixed-capacity string assembled during const evaluation for a PDB
 /// annotation.
 #[doc(hidden)]
@@ -393,6 +434,8 @@ const fn fnv1a_64_update(mut hash: u64, bytes: &[u8]) -> u64 {
 ///
 /// For `&str` and `String`, this produces a null-terminated `CString`.
 /// For `f32`, this produces an `f64`.
+/// For `char`, this produces a [`WppChar`] encoded as a counted UTF-16LE
+/// string (`ItemPWString`).
 /// Types that already implement `WppField`, including references to fields,
 /// pass through unchanged.
 pub trait IntoWppField {
@@ -437,6 +480,24 @@ impl IntoWppField for &f32 {
     }
 }
 
+impl IntoWppField for char {
+    type Output = WppChar;
+
+    #[inline]
+    fn into_wpp_field(self) -> WppChar {
+        WppChar::from_char(self)
+    }
+}
+
+impl IntoWppField for &char {
+    type Output = WppChar;
+
+    #[inline]
+    fn into_wpp_field(self) -> WppChar {
+        WppChar::from_char(*self)
+    }
+}
+
 impl<T: WppField> IntoWppField for T {
     type Output = Self;
 
@@ -452,6 +513,7 @@ mod tests {
         AnnotationString,
         GUID,
         IntoWppField,
+        WppChar,
         WppField,
         compute_decode_guid,
         compute_event_id,
@@ -469,6 +531,32 @@ mod tests {
         assert_eq!(<f64 as WppField>::FORMAT_SPEC, "!s!");
         assert_eq!(3.25_f32.into_wpp_field(), 3.25_f64);
         assert_eq!((&3.25_f32).into_wpp_field(), 3.25_f64);
+    }
+
+    #[test]
+    fn chars_use_counted_utf16_wpp_format() {
+        assert_eq!(<WppChar as WppField>::TYPE_NAME, "ItemPWString");
+        assert_eq!(<WppChar as WppField>::FORMAT_SPEC, "!s!");
+
+        let ascii = 'A'.into_wpp_field();
+        assert_eq!(ascii.as_bytes(), &[0x02, 0x00, 0x41, 0x00]);
+        assert_eq!((&'A').into_wpp_field(), ascii);
+
+        let bmp = '中'.into_wpp_field();
+        assert_eq!(bmp.as_bytes(), &[0x02, 0x00, 0x2D, 0x4E]);
+
+        let max_bmp = '\u{FFFF}'.into_wpp_field();
+        assert_eq!(max_bmp.as_bytes(), &[0x02, 0x00, 0xFF, 0xFF]);
+
+        let nul = '\0'.into_wpp_field();
+        assert_eq!(nul.as_bytes(), &[0x02, 0x00, 0x00, 0x00]);
+
+        let emoji = '😀'.into_wpp_field();
+        assert_eq!(emoji.as_bytes(), &[0x04, 0x00, 0x3D, 0xD8, 0x00, 0xDE]);
+        assert_eq!((&'😀').into_wpp_field(), emoji);
+
+        let max_scalar = '\u{10FFFF}'.into_wpp_field();
+        assert_eq!(max_scalar.as_bytes(), &[0x04, 0x00, 0xFF, 0xDB, 0xFF, 0xDF]);
     }
 
     #[test]
