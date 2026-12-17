@@ -67,9 +67,6 @@ fn generate_for_location(
     let param_names: Vec<_> = (0..field_count)
         .map(|i| format_ident!("__f{}", i))
         .collect();
-    let prefix_names: Vec<_> = (0..field_count)
-        .map(|i| format_ident!("__prefix{}", i))
-        .collect();
     let type_names: Vec<_> = (0..field_count)
         .map(|i| format_ident!("__WppT{}", i))
         .collect();
@@ -235,10 +232,9 @@ fn generate_for_location(
             struct __WppData<#(#type_names: ::wpp::etw::DescriptorBlock),*>(
                 ::wpp::etw::EVENT_DATA_DESCRIPTOR, #(#type_names,)*
             );
-            #(let mut #prefix_names = [0u8; 2];)*
             let __wpp_blocks = __WppData(
                 #decode_descriptor,
-                #(::wpp::WppField::descriptors(&#param_names, &mut #prefix_names),)*
+                #(::wpp::WppField::descriptors(&#param_names),)*
             );
             let __wpp_data = unsafe { ::wpp::etw::event_data(&__wpp_blocks) };
             if __wpp_etw_enabled {
@@ -569,16 +565,14 @@ mod tests {
                     struct __WppData<__WppT0: ::wpp::etw::DescriptorBlock, __WppT1: ::wpp::etw::DescriptorBlock>(
                         ::wpp::etw::EVENT_DATA_DESCRIPTOR, __WppT0, __WppT1,
                     );
-                    let mut __prefix0 = [0u8; 2];
-                    let mut __prefix1 = [0u8; 2];
                     let __wpp_blocks = __WppData(
                         ::wpp::etw::EVENT_DATA_DESCRIPTOR {
                             Ptr: &__WPP_DECODE_GUID as *const ::wpp::GUID as usize,
                             Size: ::core::mem::size_of::<::wpp::GUID>() as u32,
                             Reserved: ::wpp::etw::EVENT_DATA_DESCRIPTOR_TYPE_RESERVED1,
                         },
-                        ::wpp::WppField::descriptors(&__f0, &mut __prefix0),
-                        ::wpp::WppField::descriptors(&__f1, &mut __prefix1),
+                        ::wpp::WppField::descriptors(&__f0),
+                        ::wpp::WppField::descriptors(&__f1),
                     );
                     let __wpp_data = unsafe { ::wpp::etw::event_data(&__wpp_blocks) };
                     if __wpp_etw_enabled {

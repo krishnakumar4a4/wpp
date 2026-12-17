@@ -175,14 +175,13 @@ fn counted_strings_borrow_the_buffer_and_prefix_its_byte_length() {
     fn check(field: impl WppField, buffer: *const u8, len: u16) {
         #[repr(C)]
         struct Event<B: DescriptorBlock>(EVENT_DATA_DESCRIPTOR, B);
-        let mut prefix = [0xFF; 2];
         let event = Event(
             EVENT_DATA_DESCRIPTOR {
                 Ptr: 0,
                 Size: 0,
                 Reserved: 0,
             },
-            field.descriptors(&mut prefix),
+            field.descriptors(),
         );
         let [_, count, payload] = (unsafe { event_data(&event) }) else {
             panic!("expected a length and a payload");
@@ -195,10 +194,11 @@ fn counted_strings_borrow_the_buffer_and_prefix_its_byte_length() {
 
     for text in ["", "a\0b", "é"] {
         check(text.into_wpp_field(), text.as_ptr(), text.len() as u16);
+        check((&text).into_wpp_field(), text.as_ptr(), text.len() as u16);
     }
     let mut owned = "x".repeat(u16::MAX as usize - 1);
     owned.push('x');
-    check(&&owned, owned.as_ptr(), u16::MAX);
+    check((&owned).into_wpp_field(), owned.as_ptr(), u16::MAX);
     owned.pop();
     owned.push('é');
     let buffer = owned.as_ptr();

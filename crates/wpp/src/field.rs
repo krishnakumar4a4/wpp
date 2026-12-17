@@ -33,7 +33,7 @@ pub trait WppField {
 
     #[doc(hidden)]
     #[inline]
-    fn descriptors<'a>(&'a self, _prefix: &'a mut [u8; 2]) -> impl DescriptorBlock + 'a {
+    fn descriptors(&self) -> impl DescriptorBlock + '_ {
         [BorrowedDescriptor::new(self.as_bytes())]
     }
 }
@@ -48,8 +48,68 @@ impl<T: WppField + ?Sized> WppField for &T {
     }
     
     #[inline]
-    fn descriptors<'a>(&'a self, prefix: &'a mut [u8; 2]) -> impl DescriptorBlock + 'a {
-        T::descriptors(*self, prefix)
+    fn descriptors(&self) -> impl DescriptorBlock + '_ {
+        T::descriptors(*self)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Box<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Rc<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Arc<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Box<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Rc<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for Arc<T> {
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        T::as_bytes(self)
     }
 }
 
@@ -180,39 +240,39 @@ impl WppField for CString {
     }
 }
 
-impl WppField for str {
+/// Counted string field pairing a borrowed or owned string with its
+/// little-endian `u16` byte length for WPP `ItemPString` serialization.
+pub struct CountedStr<S> {
+    len: [u8; 2],
+    value: S,
+}
+
+impl<S: AsRef<str>> CountedStr<S> {
+    #[inline]
+    fn new(value: S) -> Self {
+        let s = value.as_ref();
+        let mut len = s.len();
+        if len > u16::MAX as usize {
+            len = u16::MAX as usize;
+            while !s.is_char_boundary(len) {
+                len -= 1;
+            }
+        }
+        Self {
+            len: (len as u16).to_le_bytes(),
+            value,
+        }
+    }
+}
+
+impl<S: AsRef<str>> WppField for CountedStr<S> {
     const FORMAT_SPEC: &'static str = "!s!";
     const TYPE_NAME: &'static str = "ItemPString";
 
     #[inline]
     fn as_bytes(&self) -> &[u8] {
-        str::as_bytes(self)
-    }
-
-    #[inline]
-    fn descriptors<'a>(&'a self, prefix: &'a mut [u8; 2]) -> impl DescriptorBlock + 'a {
-        let mut len = self.len();
-        if len > u16::MAX as usize {
-            len = u16::MAX as usize;
-            while !self.is_char_boundary(len) {
-                len -= 1;
-            }
-        }
-        *prefix = (len as u16).to_le_bytes();
-        [
-            BorrowedDescriptor::new(prefix),
-            BorrowedDescriptor::new(&self.as_bytes()[..len]),
-        ]
-    }
-}
-
-impl WppField for String {
-    const FORMAT_SPEC: &'static str = <str as WppField>::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = <str as WppField>::TYPE_NAME;
-
-    #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        String::as_bytes(self)
+        let len = u16::from_le_bytes(self.len) as usize;
+        &self.value.as_ref().as_bytes()[..len]
     }
 
     #[inline]
@@ -477,12 +537,48 @@ const fn fnv1a_64_update(mut hash: u64, bytes: &[u8]) -> u64 {
 
 /// Converts a value into a type that implements [`WppField`].
 ///
-/// For `f32`, this produces an `f64`.
-/// Types that already implement `WppField`, including references to fields,
-/// pass through unchanged.
+/// For `&str` and `String`, this wraps the value in a [`CountedStr`] without
+/// allocating. For `f32`, this produces an `f64`. Types that already implement
+/// `WppField`, including references to fields, pass through unchanged.
 pub trait IntoWppField {
     type Output: WppField;
     fn into_wpp_field(self) -> Self::Output;
+}
+
+impl<'a> IntoWppField for &'a str {
+    type Output = CountedStr<&'a str>;
+
+    #[inline]
+    fn into_wpp_field(self) -> Self::Output {
+        CountedStr::new(self)
+    }
+}
+
+impl<'a> IntoWppField for &&'a str {
+    type Output = CountedStr<&'a str>;
+
+    #[inline]
+    fn into_wpp_field(self) -> Self::Output {
+        CountedStr::new(*self)
+    }
+}
+
+impl IntoWppField for String {
+    type Output = CountedStr<String>;
+
+    #[inline]
+    fn into_wpp_field(self) -> Self::Output {
+        CountedStr::new(self)
+    }
+}
+
+impl<'a> IntoWppField for &'a String {
+    type Output = CountedStr<&'a str>;
+
+    #[inline]
+    fn into_wpp_field(self) -> Self::Output {
+        CountedStr::new(self.as_str())
+    }
 }
 
 impl IntoWppField for f32 {
