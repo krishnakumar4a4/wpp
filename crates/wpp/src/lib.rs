@@ -16,7 +16,7 @@ pub mod field;
 pub mod ifr;
 pub mod provider;
 
-pub use field::{IntoWppField, WppField};
+pub use field::{CountedStr, IntoWppField, WppField};
 pub use ifr::IfrState;
 #[doc(hidden)]
 pub use provider::{Keyword, KeywordInfo, assert_keyword};

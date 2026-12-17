@@ -7,6 +7,8 @@
 //! `Etw*` functions. Otherwise, binds to the user-mode `Event*` functions
 //! from `onecore_apiset`.
 
+use core::{marker::PhantomData, mem, slice};
+
 use crate::GUID;
 
 /// ETW event descriptor.
@@ -29,6 +31,54 @@ pub struct EVENT_DATA_DESCRIPTOR {
     pub Ptr: usize,
     pub Size: u32,
     pub Reserved: u32,
+}
+
+#[doc(hidden)]
+#[repr(transparent)]
+pub struct BorrowedDescriptor<'a>(EVENT_DATA_DESCRIPTOR, PhantomData<&'a [u8]>);
+
+impl<'a> BorrowedDescriptor<'a> {
+    #[inline]
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self(
+            EVENT_DATA_DESCRIPTOR {
+                Ptr: bytes.as_ptr() as usize,
+                Size: u32::try_from(bytes.len()).unwrap_or(u32::MAX),
+                Reserved: 0,
+            },
+            PhantomData,
+        )
+    }
+}
+
+mod sealed {
+    pub trait Block {}
+    impl Block for [super::BorrowedDescriptor<'_>; 1] {}
+    impl Block for [super::BorrowedDescriptor<'_>; 2] {}
+}
+
+#[doc(hidden)]
+pub trait DescriptorBlock: sealed::Block {}
+impl DescriptorBlock for [BorrowedDescriptor<'_>; 1] {}
+impl DescriptorBlock for [BorrowedDescriptor<'_>; 2] {}
+
+/// # Safety
+/// `T` must be a `repr(C)` aggregate of one decode descriptor followed only by
+/// `DescriptorBlock`s. These all have descriptor alignment and no inter-field
+/// padding.
+#[doc(hidden)]
+#[inline]
+pub unsafe fn event_data<T>(data: &T) -> &[EVENT_DATA_DESCRIPTOR] {
+    let count = mem::size_of::<T>() / mem::size_of::<EVENT_DATA_DESCRIPTOR>();
+    #[cfg(feature = "ifr")]
+    const {
+        assert!(
+            mem::size_of::<T>() / mem::size_of::<EVENT_DATA_DESCRIPTOR>()
+                <= 1 + crate::ifr::MAX_SEGMENTS,
+            "WPP IFR events support at most 32 payload segments"
+        );
+    }
+    unsafe { slice::from_raw_parts(core::ptr::from_ref(data).cast(), count) }
 }
 
 /// `EVENT_DATA_DESCRIPTOR.Type` value marking a descriptor as the per-event

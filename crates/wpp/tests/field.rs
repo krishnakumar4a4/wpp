@@ -160,17 +160,49 @@ fn derived_long_enum_preserves_discriminants() {
 }
 
 #[test]
-fn strings_keep_their_null_terminated_encoding() {
-    assert_eq!(WppField::as_bytes(&"hello".into_wpp_field()), b"hello\0");
-    assert_eq!(
-        WppField::as_bytes(&String::from("hello").into_wpp_field()),
-        b"hello\0"
-    );
+fn c_strings_keep_their_null_terminated_encoding() {
     assert_eq!(WppField::as_bytes(&c"hello".into_wpp_field()), b"hello\0");
 
     let string = CString::new("hello").unwrap();
     assert_eq!(WppField::as_bytes(&(&string).into_wpp_field()), b"hello\0");
     assert_eq!(WppField::as_bytes(&string.into_wpp_field()), b"hello\0");
+}
+
+#[test]
+fn counted_strings_borrow_the_buffer_and_prefix_its_byte_length() {
+    use wpp::etw::{DescriptorBlock, EVENT_DATA_DESCRIPTOR, event_data};
+
+    fn check(field: impl WppField, buffer: *const u8, len: u16) {
+        #[repr(C)]
+        struct Event<B: DescriptorBlock>(EVENT_DATA_DESCRIPTOR, B);
+        let event = Event(
+            EVENT_DATA_DESCRIPTOR {
+                Ptr: 0,
+                Size: 0,
+                Reserved: 0,
+            },
+            field.descriptors(),
+        );
+        let [_, count, payload] = (unsafe { event_data(&event) }) else {
+            panic!("expected a length and a payload");
+        };
+        assert_eq!(count.Size, 2);
+        assert_eq!(unsafe { *(count.Ptr as *const [u8; 2]) }, len.to_le_bytes());
+        assert_eq!(payload.Ptr, buffer as usize);
+        assert_eq!(payload.Size, u32::from(len));
+    }
+
+    for text in ["", "a\0b", "é"] {
+        check(text.into_wpp_field(), text.as_ptr(), text.len() as u16);
+        check((&text).into_wpp_field(), text.as_ptr(), text.len() as u16);
+    }
+    let mut owned = "x".repeat(u16::MAX as usize - 1);
+    owned.push('x');
+    check((&owned).into_wpp_field(), owned.as_ptr(), u16::MAX);
+    owned.pop();
+    owned.push('é');
+    let buffer = owned.as_ptr();
+    check(owned.into_wpp_field(), buffer, u16::MAX - 1);
 }
 
 #[test]
