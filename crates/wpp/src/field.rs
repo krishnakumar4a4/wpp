@@ -46,7 +46,7 @@ impl<T: WppField + ?Sized> WppField for &T {
     fn as_bytes(&self) -> &[u8] {
         T::as_bytes(*self)
     }
-    
+
     #[inline]
     fn descriptors(&self) -> impl DescriptorBlock + '_ {
         T::descriptors(*self)
@@ -61,35 +61,10 @@ impl<T: WppField + ?Sized> WppField for Box<T> {
     fn as_bytes(&self) -> &[u8] {
         T::as_bytes(self)
     }
-}
-
-impl<T: WppField + ?Sized> WppField for Rc<T> {
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
 
     #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
-    }
-}
-
-impl<T: WppField + ?Sized> WppField for Arc<T> {
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
-
-    #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
-    }
-}
-
-impl<T: WppField + ?Sized> WppField for Box<T> {
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
-
-    #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
+    fn descriptors(&self) -> impl DescriptorBlock + '_ {
+        T::descriptors(self)
     }
 }
 
@@ -101,35 +76,10 @@ impl<T: WppField + ?Sized> WppField for Rc<T> {
     fn as_bytes(&self) -> &[u8] {
         T::as_bytes(self)
     }
-}
-
-impl<T: WppField + ?Sized> WppField for Arc<T> {
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
 
     #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
-    }
-}
-
-impl<T: WppField + ?Sized> WppField for Box<T> {
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
-
-    #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
-    }
-}
-
-impl<T: WppField + ?Sized> WppField for Rc<T> {
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
-
-    #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
+    fn descriptors(&self) -> impl DescriptorBlock + '_ {
+        T::descriptors(self)
     }
 }
 
@@ -141,35 +91,10 @@ impl<T: WppField + ?Sized> WppField for Arc<T> {
     fn as_bytes(&self) -> &[u8] {
         T::as_bytes(self)
     }
-}
-
-impl<T: WppField + ?Sized> WppField for Box<T> {
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
 
     #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
-    }
-}
-
-impl<T: WppField + ?Sized> WppField for Rc<T> {
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
-
-    #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
-    }
-}
-
-impl<T: WppField + ?Sized> WppField for Arc<T> {
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
-
-    #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
+    fn descriptors(&self) -> impl DescriptorBlock + '_ {
+        T::descriptors(self)
     }
 }
 
@@ -276,8 +201,11 @@ impl<S: AsRef<str>> WppField for CountedStr<S> {
     }
 
     #[inline]
-    fn descriptors<'a>(&'a self, prefix: &'a mut [u8; 2]) -> impl DescriptorBlock + 'a {
-        self.as_str().descriptors(prefix)
+    fn descriptors(&self) -> impl DescriptorBlock + '_ {
+        [
+            BorrowedDescriptor::new(&self.len),
+            BorrowedDescriptor::new(self.as_bytes()),
+        ]
     }
 }
 
