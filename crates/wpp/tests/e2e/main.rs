@@ -11,7 +11,7 @@
 //! Run from an Administrator or `Performance Log Users` shell with:
 //!
 //! ```text
-//! cargo test -p wpp --test e2e -- --ignored --nocapture
+//! cargo +nightly test -p wpp --test e2e -- --ignored --nocapture
 //! ```
 //!
 //! Optional environment variables:
