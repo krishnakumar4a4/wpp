@@ -4,11 +4,11 @@
 #![feature(codeview_annotation)]
 #![feature(core_os)]
 
-use std::{ffi::CStr, rc::Rc, sync::Arc};
+use std::{borrow::Cow, ffi::CStr, rc::Rc, sync::Arc};
 
 use SecondProvider::Keyword::*;
 use TestApp::Keyword::*;
-use wpp::{Level::*, trace, wpp_control_guids};
+use wpp::{Level::*, SpillStr, StackStr, ascii, trace, utf16, wpp_control_guids};
 
 const SOME_CONST_VALUE: usize = 1024 * 40;
 
@@ -126,6 +126,36 @@ fn main() -> Result<(), &'static str> {
     trace!(
         Info,
         Literals, "Flags: initialized={}, safe_mode={}, build={}", true, false, c"safe-rust"
+    );
+
+    // Unicode `char` and explicit string encoding scenarios.
+    let emoji = '😀';
+    trace!(
+        Info,
+        Literals,
+        "Chars: ascii={}, accented={}, cjk={}, emoji={}, comma={}, nul=[{}], after={}",
+        'A',
+        'é',
+        '中',
+        &emoji,
+        ',',
+        '\0',
+        42_u32
+    );
+
+    let native_utf16: Vec<u16> = "utf16-é😀".encode_utf16().collect();
+    let cow_str: Cow<'_, str> = Cow::Borrowed("cow-str");
+    let boxed_str: Box<str> = Box::from("box-str");
+    trace!(
+        Info,
+        Literals,
+        "Strings: ascii={}, utf16={}, trunc={}, wide={}, cow={}, box={}",
+        ascii("ascii-zero-alloc"),
+        utf16(native_utf16.as_slice()),
+        StackStr::<_, 4>("truncate-me"),
+        SpillStr::<_, 4>("spill-to-heap-😀"),
+        &cow_str,
+        &boxed_str
     );
 
     // Signed integer widths.
@@ -271,7 +301,7 @@ fn main() -> Result<(), &'static str> {
     Ok(())
 }
 
-fn trace_generic_values<T: wpp::IntoWppField, U: wpp::IntoWppField>(first: T, second: U) {
+fn trace_generic_values<T: wpp::WppField, U: wpp::WppField>(first: T, second: U) {
     trace!(
         Info,
         Generics, "Generic values: first={}, second={}", first, second

@@ -3,23 +3,35 @@
 
 //! Trait implemented by types that can be serialized into ETW event data.
 
-use alloc::{boxed::Box, ffi::CString, rc::Rc, string::String, sync::Arc};
+use alloc::{
+    borrow::{Cow, ToOwned},
+    boxed::Box,
+    ffi::CString,
+    rc::Rc,
+    string::String,
+    sync::Arc,
+};
 use core::ffi::CStr;
 
 use crate::{
     GUID,
     etw::{BorrowedDescriptor, DescriptorBlock},
+    utf16::{DEFAULT_STACK_UTF16_UNITS, PrefixedUtf16, Utf16Buf, clamped_utf16_unit_len},
 };
 
-/// A field whose WPP wire representation can be borrowed directly.
+/// A field that can be serialized into WPP ETW/IFR event data.
 ///
 /// The associated constants are resolved during monomorphization, allowing
 /// `codeview_annotation` to emit the concrete type name into the PDB.
 ///
+/// [`Self::prepare`] is invoked lazily by `trace!` only when ETW or IFR
+/// tracing is enabled, so disabled trace sites pay zero encoding or allocation
+/// cost.
+///
 /// The payload and its framing must match [`Self::TYPE_NAME`] and
-/// [`Self::FORMAT_SPEC`]. Implementations may expose a stored field rather than
-/// the whole object. Any implementation using raw memory must uphold Rust's
-/// slice validity requirements, including never exposing uninitialized padding.
+/// [`Self::FORMAT_SPEC`]. Any implementation reading raw memory must uphold
+/// Rust's slice validity requirements, including never exposing uninitialized
+/// padding.
 pub trait WppField {
     /// The WPP reader type used to decode this field from the event payload.
     const TYPE_NAME: &'static str;
@@ -27,74 +39,118 @@ pub trait WppField {
     /// The WPP printf-style specifier used to render this field.
     const FORMAT_SPEC: &'static str;
 
-    /// Returns the payload bytes, excluding any separately emitted length
-    /// prefix.
-    fn as_bytes(&self) -> &[u8];
+    /// Scratch state created only when tracing is enabled (for example, a
+    /// length prefix or UTF-16LE buffer). Use `()` when payload bytes can be
+    /// borrowed directly from `self`.
+    type Prepared;
 
-    #[doc(hidden)]
-    #[inline]
-    fn descriptors(&self) -> impl DescriptorBlock + '_ {
-        [BorrowedDescriptor::new(self.as_bytes())]
-    }
+    /// Prepares any scratch data required to emit this field's wire bytes.
+    fn prepare(&self) -> Self::Prepared;
+
+    /// Returns the descriptor block borrowing payload bytes from `self` and/or
+    /// `prepared`.
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a;
 }
 
 impl<T: WppField + ?Sized> WppField for &T {
+    type Prepared = T::Prepared;
+
     const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
     const TYPE_NAME: &'static str = T::TYPE_NAME;
 
     #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(*self)
+    fn prepare(&self) -> Self::Prepared {
+        T::prepare(*self)
     }
 
     #[inline]
-    fn descriptors(&self) -> impl DescriptorBlock + '_ {
-        T::descriptors(*self)
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        T::descriptors(*self, prepared)
+    }
+}
+
+impl<T: WppField + ?Sized> WppField for &mut T {
+    type Prepared = T::Prepared;
+
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn prepare(&self) -> Self::Prepared {
+        T::prepare(*self)
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        T::descriptors(*self, prepared)
     }
 }
 
 impl<T: WppField + ?Sized> WppField for Box<T> {
+    type Prepared = T::Prepared;
+
     const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
     const TYPE_NAME: &'static str = T::TYPE_NAME;
 
     #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
+    fn prepare(&self) -> Self::Prepared {
+        T::prepare(self)
     }
 
     #[inline]
-    fn descriptors(&self) -> impl DescriptorBlock + '_ {
-        T::descriptors(self)
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        T::descriptors(self, prepared)
     }
 }
 
 impl<T: WppField + ?Sized> WppField for Rc<T> {
+    type Prepared = T::Prepared;
+
     const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
     const TYPE_NAME: &'static str = T::TYPE_NAME;
 
     #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
+    fn prepare(&self) -> Self::Prepared {
+        T::prepare(self)
     }
 
     #[inline]
-    fn descriptors(&self) -> impl DescriptorBlock + '_ {
-        T::descriptors(self)
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        T::descriptors(self, prepared)
     }
 }
 
 impl<T: WppField + ?Sized> WppField for Arc<T> {
+    type Prepared = T::Prepared;
+
     const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
     const TYPE_NAME: &'static str = T::TYPE_NAME;
 
     #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        T::as_bytes(self)
+    fn prepare(&self) -> Self::Prepared {
+        T::prepare(self)
     }
 
     #[inline]
-    fn descriptors(&self) -> impl DescriptorBlock + '_ {
-        T::descriptors(self)
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        T::descriptors(self, prepared)
+    }
+}
+
+impl<T: ToOwned + WppField + ?Sized> WppField for Cow<'_, T> {
+    type Prepared = T::Prepared;
+
+    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = T::TYPE_NAME;
+
+    #[inline]
+    fn prepare(&self) -> Self::Prepared {
+        T::prepare(self)
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        T::descriptors(self, prepared)
     }
 }
 
@@ -104,15 +160,20 @@ macro_rules! impl_wpp_field {
             impl WppField for $ty {
                 const TYPE_NAME: &'static str = $name;
                 const FORMAT_SPEC: &'static str = $format_spec;
+                type Prepared = ();
 
                 #[inline]
-                fn as_bytes(&self) -> &[u8] {
-                    unsafe {
+                fn prepare(&self) {}
+
+                #[inline]
+                fn descriptors<'a>(&'a self, _: &'a ()) -> impl DescriptorBlock + 'a {
+                    let bytes = unsafe {
                         core::slice::from_raw_parts(
-                            self as *const Self as *const u8,
+                            core::ptr::from_ref(self).cast::<u8>(),
                             core::mem::size_of::<Self>(),
                         )
-                    }
+                    };
+                    [BorrowedDescriptor::new(bytes)]
                 }
             }
         )*
@@ -145,37 +206,152 @@ impl_wpp_field! {
     isize => ("ItemLongLong", "!I64d!"),
 }
 
+impl WppField for f32 {
+    type Prepared = [u8; 8];
+
+    const FORMAT_SPEC: &'static str = <f64 as WppField>::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = <f64 as WppField>::TYPE_NAME;
+
+    #[inline]
+    fn prepare(&self) -> Self::Prepared {
+        f64::from(*self).to_ne_bytes()
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        [BorrowedDescriptor::new(prepared)]
+    }
+}
+
+impl WppField for char {
+    type Prepared = PrefixedUtf16<2>;
+
+    const FORMAT_SPEC: &'static str = "!s!";
+    const TYPE_NAME: &'static str = "ItemPWString";
+
+    #[inline]
+    fn prepare(&self) -> Self::Prepared {
+        PrefixedUtf16::from_char(*self)
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        [BorrowedDescriptor::new(prepared.as_bytes())]
+    }
+}
+
 impl WppField for CStr {
+    type Prepared = ();
+
     const FORMAT_SPEC: &'static str = "!s!";
     const TYPE_NAME: &'static str = "ItemString";
 
     #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        CStr::to_bytes_with_nul(self)
+    fn prepare(&self) {}
+
+    #[inline]
+    fn descriptors<'a>(&'a self, _: &'a ()) -> impl DescriptorBlock + 'a {
+        [BorrowedDescriptor::new(CStr::to_bytes_with_nul(self))]
     }
 }
 
 impl WppField for CString {
+    type Prepared = ();
+
     const FORMAT_SPEC: &'static str = "!s!";
     const TYPE_NAME: &'static str = "ItemString";
 
     #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        CString::as_bytes_with_nul(self)
+    fn prepare(&self) {}
+
+    #[inline]
+    fn descriptors<'a>(&'a self, _: &'a ()) -> impl DescriptorBlock + 'a {
+        [BorrowedDescriptor::new(CString::as_bytes_with_nul(self))]
     }
 }
 
-/// Counted string field pairing a borrowed or owned string with its
-/// little-endian `u16` byte length for WPP `ItemPString` serialization.
-pub struct CountedStr<S> {
-    len: [u8; 2],
-    value: S,
+#[cfg(not(feature = "kernel_mode"))]
+impl WppField for str {
+    type Prepared = Utf16Buf<DEFAULT_STACK_UTF16_UNITS>;
+
+    const FORMAT_SPEC: &'static str = "!s!";
+    const TYPE_NAME: &'static str = "ItemPWString";
+
+    #[inline]
+    fn prepare(&self) -> Self::Prepared {
+        Utf16Buf::encode_str(self)
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        let (inline, overflow) = prepared.segments();
+        [
+            BorrowedDescriptor::new(inline),
+            BorrowedDescriptor::new(overflow),
+        ]
+    }
 }
 
-impl<S: AsRef<str>> CountedStr<S> {
+#[cfg(feature = "kernel_mode")]
+impl WppField for str {
+    type Prepared = PrefixedUtf16<DEFAULT_STACK_UTF16_UNITS>;
+
+    const FORMAT_SPEC: &'static str = "!s!";
+    const TYPE_NAME: &'static str = "ItemPWString";
+
     #[inline]
-    fn new(value: S) -> Self {
-        let s = value.as_ref();
+    fn prepare(&self) -> Self::Prepared {
+        PrefixedUtf16::from_str_truncating(self)
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        [BorrowedDescriptor::new(prepared.as_bytes())]
+    }
+}
+
+impl WppField for String {
+    type Prepared = <str as WppField>::Prepared;
+
+    const FORMAT_SPEC: &'static str = <str as WppField>::FORMAT_SPEC;
+    const TYPE_NAME: &'static str = <str as WppField>::TYPE_NAME;
+
+    #[inline]
+    fn prepare(&self) -> Self::Prepared {
+        self.as_str().prepare()
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        self.as_str().descriptors(prepared)
+    }
+}
+
+/// Zero-copy, zero-allocation single-byte counted string wrapper serialized as
+/// WPP `ItemPString` (`!s!`).
+///
+/// Ideal for ASCII strings (or raw UTF-8 when decoding with `tracefmt -cp
+/// utf8`). Emits two descriptors (`[u16_le_len, raw_bytes]`) with no heap
+/// allocation or payload copy, truncating inputs over `65_535` bytes at the
+/// last UTF-8 character boundary that fits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AsciiStr<S>(pub S);
+
+/// Wraps a string for zero-copy `ItemPString` serialization.
+#[inline]
+pub const fn ascii<S>(value: S) -> AsciiStr<S> {
+    AsciiStr(value)
+}
+
+impl<S: AsRef<str>> WppField for AsciiStr<S> {
+    type Prepared = [u8; 2];
+
+    const FORMAT_SPEC: &'static str = "!s!";
+    const TYPE_NAME: &'static str = "ItemPString";
+
+    #[inline]
+    fn prepare(&self) -> Self::Prepared {
+        let s = self.0.as_ref();
         let mut len = s.len();
         if len > u16::MAX as usize {
             len = u16::MAX as usize;
@@ -183,28 +359,135 @@ impl<S: AsRef<str>> CountedStr<S> {
                 len -= 1;
             }
         }
-        Self {
-            len: (len as u16).to_le_bytes(),
-            value,
-        }
+        (len as u16).to_le_bytes()
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        let len = usize::from(u16::from_le_bytes(*prepared));
+        [
+            BorrowedDescriptor::new(prepared),
+            BorrowedDescriptor::new(&self.0.as_ref().as_bytes()[..len]),
+        ]
     }
 }
 
-impl<S: AsRef<str>> WppField for CountedStr<S> {
+/// Zero-copy, zero-allocation native UTF-16 string wrapper serialized as WPP
+/// `ItemPWString` (`!s!`).
+///
+/// Accepts any `AsRef<[u16]>` (such as `&[u16]`, `Vec<u16>`, `Box<[u16]>`, or a
+/// slice borrowed from a Windows `UNICODE_STRING`), emitting two descriptors
+/// (`[u16_le_byte_len, utf16_le_bytes]`). Inputs exceeding `32_767` code units
+/// (`65_534` bytes) are truncated without splitting a surrogate pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Utf16Str<S>(pub S);
+
+/// Wraps a native UTF-16 code-unit slice for zero-copy `ItemPWString`
+/// serialization.
+#[inline]
+pub const fn utf16<S>(value: S) -> Utf16Str<S> {
+    Utf16Str(value)
+}
+
+#[cfg(target_endian = "little")]
+impl<S: AsRef<[u16]>> WppField for Utf16Str<S> {
+    type Prepared = [u8; 2];
+
     const FORMAT_SPEC: &'static str = "!s!";
-    const TYPE_NAME: &'static str = "ItemPString";
+    const TYPE_NAME: &'static str = "ItemPWString";
 
     #[inline]
-    fn as_bytes(&self) -> &[u8] {
-        let len = u16::from_le_bytes(self.len) as usize;
-        &self.value.as_ref().as_bytes()[..len]
+    fn prepare(&self) -> Self::Prepared {
+        let units = clamped_utf16_unit_len(self.0.as_ref());
+        ((units * 2) as u16).to_le_bytes()
     }
 
     #[inline]
-    fn descriptors(&self) -> impl DescriptorBlock + '_ {
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        let byte_len = usize::from(u16::from_le_bytes(*prepared));
+        let slice = self.0.as_ref();
+        // SAFETY: On little-endian targets, `&[u16]` bytes are already
+        // valid UTF-16LE with no padding, and `byte_len <= slice.len() * 2`.
+        let bytes = unsafe { core::slice::from_raw_parts(slice.as_ptr().cast::<u8>(), byte_len) };
         [
-            BorrowedDescriptor::new(&self.len),
-            BorrowedDescriptor::new(self.as_bytes()),
+            BorrowedDescriptor::new(prepared),
+            BorrowedDescriptor::new(bytes),
+        ]
+    }
+}
+
+/// Fixed-capacity stack-only UTF-8 -> UTF-16LE string wrapper serialized as a
+/// single-descriptor WPP `ItemPWString` (`!s!`).
+///
+/// Never allocates on the heap (safe at any kernel IRQL, including
+/// `>= DISPATCH_LEVEL`). Encodes up to `N` UTF-16 code units on the stack and
+/// truncates the remainder without splitting a surrogate pair.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StackStr<S, const N: usize = DEFAULT_STACK_UTF16_UNITS>(pub S);
+
+impl<S> StackStr<S> {
+    /// Wraps `value` using the default inline stack budget
+    /// ([`DEFAULT_STACK_UTF16_UNITS`]).
+    #[inline]
+    pub const fn new(value: S) -> Self {
+        Self(value)
+    }
+}
+
+impl<S: AsRef<str>, const N: usize> WppField for StackStr<S, N> {
+    type Prepared = PrefixedUtf16<N>;
+
+    const FORMAT_SPEC: &'static str = "!s!";
+    const TYPE_NAME: &'static str = "ItemPWString";
+
+    #[inline]
+    fn prepare(&self) -> Self::Prepared {
+        PrefixedUtf16::from_str_truncating(self.0.as_ref())
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        [BorrowedDescriptor::new(prepared.as_bytes())]
+    }
+}
+
+/// Stack-first UTF-8 -> UTF-16LE string wrapper with fallible heap spill,
+/// serialized as a two-descriptor WPP `ItemPWString` (`!s!`).
+///
+/// Up to `N` leading UTF-16 code units are stored inline on the stack (zero
+/// heap allocation when the string fits). Longer strings spill only the
+/// remaining overflow units (up to `32_767` units total) to a `Vec<u16>` via
+/// `try_reserve_exact`; if allocation fails, the already-encoded inline stack
+/// prefix is emitted instead of panicking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpillStr<S, const N: usize = DEFAULT_STACK_UTF16_UNITS>(pub S);
+
+impl<S> SpillStr<S> {
+    /// Wraps `value` using the default inline stack budget
+    /// ([`DEFAULT_STACK_UTF16_UNITS`]).
+    #[inline]
+    pub const fn new(value: S) -> Self {
+        Self(value)
+    }
+}
+
+impl<S: AsRef<str>, const N: usize> WppField for SpillStr<S, N> {
+    type Prepared = Utf16Buf<N>;
+
+    const FORMAT_SPEC: &'static str = "!s!";
+    const TYPE_NAME: &'static str = "ItemPWString";
+
+    #[inline]
+    fn prepare(&self) -> Self::Prepared {
+        Utf16Buf::encode_str(self.0.as_ref())
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        let (inline, overflow) = prepared.segments();
+        [
+            BorrowedDescriptor::new(inline),
+            BorrowedDescriptor::new(overflow),
         ]
     }
 }
@@ -463,89 +746,9 @@ const fn fnv1a_64_update(mut hash: u64, bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Converts a value into a type that implements [`WppField`].
-///
-/// For `&str` and `String`, this wraps the value in a [`CountedStr`] without
-/// allocating. For `f32`, this produces an `f64`. Types that already implement
-/// `WppField`, including references to fields, pass through unchanged.
-pub trait IntoWppField {
-    type Output: WppField;
-    fn into_wpp_field(self) -> Self::Output;
-}
-
-impl<'a> IntoWppField for &'a str {
-    type Output = CountedStr<&'a str>;
-
-    #[inline]
-    fn into_wpp_field(self) -> Self::Output {
-        CountedStr::new(self)
-    }
-}
-
-impl<'a> IntoWppField for &&'a str {
-    type Output = CountedStr<&'a str>;
-
-    #[inline]
-    fn into_wpp_field(self) -> Self::Output {
-        CountedStr::new(*self)
-    }
-}
-
-impl IntoWppField for String {
-    type Output = CountedStr<String>;
-
-    #[inline]
-    fn into_wpp_field(self) -> Self::Output {
-        CountedStr::new(self)
-    }
-}
-
-impl<'a> IntoWppField for &'a String {
-    type Output = CountedStr<&'a str>;
-
-    #[inline]
-    fn into_wpp_field(self) -> Self::Output {
-        CountedStr::new(self.as_str())
-    }
-}
-
-impl IntoWppField for f32 {
-    type Output = f64;
-
-    #[inline]
-    fn into_wpp_field(self) -> f64 {
-        self.into()
-    }
-}
-
-impl IntoWppField for &f32 {
-    type Output = f64;
-
-    #[inline]
-    fn into_wpp_field(self) -> f64 {
-        (*self).into()
-    }
-}
-
-impl<T: WppField> IntoWppField for T {
-    type Output = Self;
-
-    #[inline]
-    fn into_wpp_field(self) -> Self::Output {
-        self
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        AnnotationString,
-        GUID,
-        IntoWppField,
-        WppField,
-        compute_decode_guid,
-        compute_event_id,
-    };
+    use super::{AnnotationString, GUID, WppField, compute_decode_guid, compute_event_id};
 
     #[test]
     fn bool_uses_wpp_item_list_format() {
@@ -557,8 +760,32 @@ mod tests {
     fn floats_use_wpp_double_format() {
         assert_eq!(<f64 as WppField>::TYPE_NAME, "ItemDouble");
         assert_eq!(<f64 as WppField>::FORMAT_SPEC, "!s!");
-        assert_eq!(3.25_f32.into_wpp_field(), 3.25_f64);
-        assert_eq!((&3.25_f32).into_wpp_field(), 3.25_f64);
+        assert_eq!(<f32 as WppField>::TYPE_NAME, "ItemDouble");
+        assert_eq!(<f32 as WppField>::FORMAT_SPEC, "!s!");
+        assert_eq!(3.25_f32.prepare(), 3.25_f64.to_ne_bytes());
+        assert_eq!(WppField::prepare(&&3.25_f32), 3.25_f64.to_ne_bytes());
+    }
+
+    #[test]
+    fn chars_use_counted_utf16_wpp_format() {
+        assert_eq!(<char as WppField>::TYPE_NAME, "ItemPWString");
+        assert_eq!(<char as WppField>::FORMAT_SPEC, "!s!");
+
+        let ascii = 'A'.prepare();
+        assert_eq!(ascii.as_bytes(), &[0x02, 0x00, 0x41, 0x00]);
+        assert_eq!(WppField::prepare(&&'A').as_bytes(), ascii.as_bytes());
+
+        assert_eq!('中'.prepare().as_bytes(), &[0x02, 0x00, 0x2D, 0x4E]);
+        assert_eq!('\u{FFFF}'.prepare().as_bytes(), &[0x02, 0x00, 0xFF, 0xFF]);
+        assert_eq!('\0'.prepare().as_bytes(), &[0x02, 0x00, 0x00, 0x00]);
+
+        let emoji = '😀'.prepare();
+        assert_eq!(emoji.as_bytes(), &[0x04, 0x00, 0x3D, 0xD8, 0x00, 0xDE]);
+        assert_eq!(WppField::prepare(&&'😀').as_bytes(), emoji.as_bytes());
+        assert_eq!(
+            '\u{10FFFF}'.prepare().as_bytes(),
+            &[0x04, 0x00, 0xFF, 0xDB, 0xFF, 0xDF]
+        );
     }
 
     #[test]

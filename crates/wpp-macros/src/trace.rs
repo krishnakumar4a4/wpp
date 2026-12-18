@@ -67,6 +67,9 @@ fn generate_for_location(
     let param_names: Vec<_> = (0..field_count)
         .map(|i| format_ident!("__f{}", i))
         .collect();
+    let prepared_names: Vec<_> = (0..field_count)
+        .map(|i| format_ident!("__p{}", i))
+        .collect();
     let type_names: Vec<_> = (0..field_count)
         .map(|i| format_ident!("__WppT{}", i))
         .collect();
@@ -103,10 +106,12 @@ fn generate_for_location(
         const __WPP_KEYWORD: ::wpp::KeywordInfo = #keyword.info();
     };
 
-    let (ifr_context, ifr_enabled, ifr_trace) = if cfg!(feature = "ifr") {
+    let (ifr_context, ifr_enabled, ifr_param, ifr_arg, ifr_trace) = if cfg!(feature = "ifr") {
         (
             quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context();),
             quote!(|| !__wpp_auto_ctx.is_null()),
+            quote!(__wpp_auto_ctx: *mut ::core::ffi::c_void,),
+            quote!(__wpp_auto_ctx,),
             quote! {
                 if !__wpp_auto_ctx.is_null() {
                     let mut __wpp_ifr_guid = __WPP_DECODE_GUID;
@@ -149,112 +154,132 @@ fn generate_for_location(
             #source_file_name,
         );
 
-        // The match keeps borrowed temporaries alive through both writes.
-        match (#(::wpp::IntoWppField::into_wpp_field(#args),)*) {
-        (#(#param_names,)*) => {
-
-        let __wpp_event_id = {
-            let __wpp_phantom_data = ::core::marker::PhantomData;
-            #[allow(clippy::too_many_arguments)]
-            fn __wpp_infer_arg_types<#(#type_names),*>(
-                _: &::core::marker::PhantomData<(#(#type_names,)*)>,
-                #(_: &#type_names),*
-            ) {}
-            __wpp_infer_arg_types(&__wpp_phantom_data, #(&#param_names),*);
-
-            // This function is always inlined so that the annotation
-            // appears in the caller. But inlining causes additional
-            // stack allocation for args. That's why we infer arg types
-            // above with __wpp_infer_arg_types (which does not have to
-            // be inlined) and then pass them here as zero-sized `PhantomData`.
-            #[inline(always)]
-            fn __wpp_emit_annotation<#(#type_names: ::wpp::WppField),*>(
-                _: ::core::marker::PhantomData<(#(#type_names,)*)>,
-            ) -> u16 {
-                struct Args<#(#type_names),*>(
-                    ::core::marker::PhantomData<(#(#type_names,)*)>
-                );
-
-                impl<#(#type_names: ::wpp::WppField),*> Args<#(#type_names),*> {
-                    const EVENT_ID: u16 = ::wpp::field::compute_event_id(
-                        #fmt_string,
-                        &[#(#type_names::TYPE_NAME),*],
-                        &[#(#type_names::FORMAT_SPEC),*],
-                    );
-
-                    const FORMAT_LINE: ::wpp::field::AnnotationString<512> =
-                        ::wpp::field::AnnotationString::event_format_line(
-                            #typev_name,
-                            Self::EVENT_ID,
-                             &[
-                                #(#format_parts,)*
-                                "\" //   LEVEL=",
-                                __WPP_LEVEL_NAME,
-                                " FLAGS=",
-                                __WPP_KEYWORD.name,
-                            ],
-                        );
-
-                    #(
-                        const #annotation_const_names: ::wpp::field::AnnotationString<150> =
-                            ::wpp::field::AnnotationString::concat(
-                                #annotation_prefixes,
-                                #type_names::TYPE_NAME,
-                                #annotation_suffixes,
-                            );
-                    )*
-                }
-
-                impl<#(#type_names: ::wpp::WppField),*>
-                    ::core::os::windows::CodeViewAnnotationArgs for Args<#(#type_names),*>
-                {
-                    const ARGS: &'static [&'static str] = &[
-                         "TMF:",
-                        __WPP_HEADER_LINE.as_str(),
-                        Self::FORMAT_LINE.as_str(),
-                        "{",
-                        #(Self::#annotation_const_names.as_str(),)*
-                        "}",
-                    ];
-                }
-
-                ::core::os::windows::codeview_annotation::<Args<#(#type_names),*>>();
-                Args::<#(#type_names),*>::EVENT_ID
-            }
-
-            __wpp_emit_annotation(__wpp_phantom_data)
-        };
-
         let __wpp_etw_enabled = __WPP_KEYWORD.etw_state.is_enabled(__WPP_LEVEL_U8, __WPP_KEYWORD_BITMASK);
         #ifr_context
         if __wpp_etw_enabled #ifr_enabled {
-            #[repr(C)]
-            struct __WppData<#(#type_names: ::wpp::etw::DescriptorBlock),*>(
-                ::wpp::etw::EVENT_DATA_DESCRIPTOR, #(#type_names,)*
-            );
-            let __wpp_blocks = __WppData(
-                #decode_descriptor,
-                #(::wpp::WppField::descriptors(&#param_names),)*
-            );
-            let __wpp_data = unsafe { ::wpp::etw::event_data(&__wpp_blocks) };
-            if __wpp_etw_enabled {
-                let __wpp_evt_desc = ::wpp::etw::EVENT_DESCRIPTOR {
-                    Id: __wpp_event_id, Version: 0, Channel: 0, Level: __WPP_LEVEL_U8,
-                    Opcode: 0, Task: 0, Keyword: __WPP_KEYWORD_BITMASK,
-                };
+            // The match keeps borrowed temporaries alive through both writes.
+            match (#(#args,)*) {
+            (#(#param_names,)*) => {
 
-                unsafe {
-                    ::wpp::etw::write(
-                        __WPP_KEYWORD.etw_state.reg_handle(),
-                        &__wpp_evt_desc,
-                        __wpp_data.len() as u32,
-                        __wpp_data.as_ptr(),
+            let __wpp_event_id = {
+                let __wpp_phantom_data = ::core::marker::PhantomData;
+                #[allow(clippy::too_many_arguments)]
+                fn __wpp_infer_arg_types<#(#type_names),*>(
+                    _: &::core::marker::PhantomData<(#(#type_names,)*)>,
+                    #(_: &#type_names),*
+                ) {}
+                __wpp_infer_arg_types(&__wpp_phantom_data, #(&#param_names),*);
+
+                // This function is always inlined so that the annotation
+                // appears in the caller. But inlining causes additional
+                // stack allocation for args. That's why we infer arg types
+                // above with __wpp_infer_arg_types (which does not have to
+                // be inlined) and then pass them here as zero-sized `PhantomData`.
+                #[inline(always)]
+                fn __wpp_emit_annotation<#(#type_names: ::wpp::WppField),*>(
+                    _: ::core::marker::PhantomData<(#(#type_names,)*)>,
+                ) -> u16 {
+                    struct Args<#(#type_names),*>(
+                        ::core::marker::PhantomData<(#(#type_names,)*)>
                     );
+
+                    impl<#(#type_names: ::wpp::WppField),*> Args<#(#type_names),*> {
+                        const EVENT_ID: u16 = ::wpp::field::compute_event_id(
+                            #fmt_string,
+                            &[#(#type_names::TYPE_NAME),*],
+                            &[#(#type_names::FORMAT_SPEC),*],
+                        );
+
+                        const FORMAT_LINE: ::wpp::field::AnnotationString<512> =
+                            ::wpp::field::AnnotationString::event_format_line(
+                                #typev_name,
+                                Self::EVENT_ID,
+                                 &[
+                                    #(#format_parts,)*
+                                    "\" //   LEVEL=",
+                                    __WPP_LEVEL_NAME,
+                                    " FLAGS=",
+                                    __WPP_KEYWORD.name,
+                                ],
+                            );
+
+                        #(
+                            const #annotation_const_names: ::wpp::field::AnnotationString<150> =
+                                ::wpp::field::AnnotationString::concat(
+                                    #annotation_prefixes,
+                                    #type_names::TYPE_NAME,
+                                    #annotation_suffixes,
+                                );
+                        )*
+                    }
+
+                    impl<#(#type_names: ::wpp::WppField),*>
+                        ::core::os::windows::CodeViewAnnotationArgs for Args<#(#type_names),*>
+                    {
+                        const ARGS: &'static [&'static str] = &[
+                             "TMF:",
+                            __WPP_HEADER_LINE.as_str(),
+                            Self::FORMAT_LINE.as_str(),
+                            "{",
+                            #(Self::#annotation_const_names.as_str(),)*
+                            "}",
+                        ];
+                    }
+
+                    ::core::os::windows::codeview_annotation::<Args<#(#type_names),*>>();
+                    Args::<#(#type_names),*>::EVENT_ID
                 }
+
+                __wpp_emit_annotation(__wpp_phantom_data)
+            };
+
+            // Outlined cold helper keeps `Prepared` stack buffers and ETW/IFR
+            // descriptor arrays out of the caller's hot stack frame.
+            #[cold]
+            #[inline(never)]
+            #[allow(clippy::too_many_arguments)]
+            fn __wpp_write<#(#type_names: ::wpp::WppField),*>(
+                __wpp_etw_enabled: bool,
+                #ifr_param
+                __wpp_event_id: u16
+                #(, #param_names: &#type_names)*
+            ) {
+                #(let #prepared_names = ::wpp::WppField::prepare(#param_names);)*
+                #[repr(C)]
+                struct __WppData<#(#type_names: ::wpp::etw::DescriptorBlock),*>(
+                    ::wpp::etw::EVENT_DATA_DESCRIPTOR, #(#type_names,)*
+                );
+                let __wpp_blocks = __WppData(
+                    #decode_descriptor,
+                    #(::wpp::WppField::descriptors(#param_names, &#prepared_names),)*
+                );
+                let __wpp_data = unsafe { ::wpp::etw::event_data(&__wpp_blocks) };
+                if __wpp_etw_enabled {
+                    let __wpp_evt_desc = ::wpp::etw::EVENT_DESCRIPTOR {
+                        Id: __wpp_event_id, Version: 0, Channel: 0, Level: __WPP_LEVEL_U8,
+                        Opcode: 0, Task: 0, Keyword: __WPP_KEYWORD_BITMASK,
+                    };
+
+                    unsafe {
+                        ::wpp::etw::write(
+                            __WPP_KEYWORD.etw_state.reg_handle(),
+                            &__wpp_evt_desc,
+                            __wpp_data.len() as u32,
+                            __wpp_data.as_ptr(),
+                        );
+                    }
+                }
+                #ifr_trace
             }
-            #ifr_trace
-        }
-        }
+
+            __wpp_write(
+                __wpp_etw_enabled,
+                #ifr_arg
+                __wpp_event_id
+                #(, &#param_names)*
+            );
+            }
+            }
         }
     }};
 
@@ -295,10 +320,54 @@ fn err_span(msg: &str, span: proc_macro2::Span) -> syn::Error {
     syn::Error::new(span, msg.to_string())
 }
 
+const MAX_ANNOTATION_ARG_LEN: usize = 64;
+
 fn annotation_argument_prefix(arg: &Expr) -> String {
     let mut expression = quote!(#arg).to_string();
     if is_c_string_literal(arg) && expression.starts_with('c') {
         expression.remove(0);
+    }
+
+    // Match `tracewpp`: replace `,` with `.` so embedded commas cannot split
+    // the TMF `<name>, <type> -- <id>` field delimiter, flatten literal
+    // newlines to spaces, escape non-ASCII characters (since `tracepdb.exe`
+    // writes TMF files using the system ANSI code page), and cap the sanitized
+    // label so long or Unicode expressions cannot overflow `AnnotationString`.
+    if expression.len() > MAX_ANNOTATION_ARG_LEN
+        || expression.contains([',', '\r', '\n'])
+        || !expression.is_ascii()
+    {
+        let mut sanitized = String::with_capacity(expression.len().min(MAX_ANNOTATION_ARG_LEN));
+        for ch in expression.chars() {
+            match ch {
+                ',' => {
+                    if sanitized.len() + 1 > MAX_ANNOTATION_ARG_LEN {
+                        break;
+                    }
+                    sanitized.push('.');
+                }
+                '\r' | '\n' => {
+                    if sanitized.len() + 1 > MAX_ANNOTATION_ARG_LEN {
+                        break;
+                    }
+                    sanitized.push(' ');
+                }
+                ch if ch.is_ascii() => {
+                    if sanitized.len() + 1 > MAX_ANNOTATION_ARG_LEN {
+                        break;
+                    }
+                    sanitized.push(ch);
+                }
+                ch => {
+                    let escaped: String = ch.escape_unicode().collect();
+                    if sanitized.len() + escaped.len() > MAX_ANNOTATION_ARG_LEN {
+                        break;
+                    }
+                    sanitized.push_str(&escaped);
+                }
+            }
+        }
+        expression = sanitized;
     }
 
     format!("{expression}, ")
@@ -445,10 +514,13 @@ mod tests {
             .unwrap()
             .to_string();
 
-        let (ifr_context, ifr_enabled, expected_ifr) = if cfg!(feature = "ifr") {
+        let (ifr_context, ifr_enabled, ifr_param, ifr_arg, expected_ifr) = if cfg!(feature = "ifr")
+        {
             (
                 quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context();),
                 quote!(|| !__wpp_auto_ctx.is_null()),
+                quote!(__wpp_auto_ctx: *mut ::core::ffi::c_void,),
+                quote!(__wpp_auto_ctx,),
                 quote! {
                     if !__wpp_auto_ctx.is_null() {
                         let mut __wpp_ifr_guid = __WPP_DECODE_GUID;
@@ -486,117 +558,137 @@ mod tests {
                     __WPP_KEYWORD.provider_name,
                     "device.rs",
                 );
-                match (::wpp::IntoWppField::into_wpp_field(42u32), ::wpp::IntoWppField::into_wpp_field("hello"),) {
-                (__f0, __f1,) => {
-                let __wpp_event_id = {
-                    let __wpp_phantom_data = ::core::marker::PhantomData;
-                    #[allow(clippy::too_many_arguments)]
-                    fn __wpp_infer_arg_types<__WppT0, __WppT1>(
-                        _: &::core::marker::PhantomData<(__WppT0, __WppT1,)>,
-                        _: &__WppT0,
-                        _: &__WppT1
-                    ) {}
-                    __wpp_infer_arg_types(&__wpp_phantom_data, &__f0, &__f1);
-                    #[inline(always)]
-                    fn __wpp_emit_annotation<__WppT0: ::wpp::WppField, __WppT1: ::wpp::WppField>(
-                        _: ::core::marker::PhantomData<(__WppT0, __WppT1,)>,
-                    ) -> u16 {
-                        struct Args<__WppT0, __WppT1>(
-                            ::core::marker::PhantomData<(__WppT0, __WppT1,)>
-                        );
-                        impl<
-                            __WppT0: ::wpp::WppField,
-                            __WppT1: ::wpp::WppField
-                        > Args<__WppT0, __WppT1> {
-                            const EVENT_ID: u16 = ::wpp::field::compute_event_id(
-                                " u32_val: {}, str_val: {}",
-                                &[__WppT0::TYPE_NAME, __WppT1::TYPE_NAME],
-                                &[__WppT0::FORMAT_SPEC, __WppT1::FORMAT_SPEC],
-                            );
-                            const FORMAT_LINE: ::wpp::field::AnnotationString<512> = ::wpp::field::AnnotationString::event_format_line(
-                                "device_rs105",
-                                Self::EVENT_ID,
-                                &[
-                                    "%0 u32_val: %10",
-                                    __WppT0::FORMAT_SPEC,
-                                    ", str_val: %11",
-                                    __WppT1::FORMAT_SPEC,
-                                    "\" //   LEVEL=",
-                                    __WPP_LEVEL_NAME,
-                                    " FLAGS=",
-                                    __WPP_KEYWORD.name,
-                                ],
-                            );
-                            const ARG_0: ::wpp::field::AnnotationString<150> = ::wpp::field::AnnotationString::concat(
-                                "42u32, ",
-                                __WppT0::TYPE_NAME,
-                                " -- 10",
-                            );
-                            const ARG_1: ::wpp::field::AnnotationString<150> = ::wpp::field::AnnotationString::concat(
-                                "\"hello\", ",
-                                __WppT1::TYPE_NAME,
-                                " -- 11",
-                            );
-                        }
-                        impl<
-                            __WppT0: ::wpp::WppField,
-                            __WppT1: ::wpp::WppField
-                        > ::core::os::windows::CodeViewAnnotationArgs
-                        for Args<__WppT0, __WppT1> {
-                            const ARGS: &'static [&'static str] = &[
-                                "TMF:",
-                                __WPP_HEADER_LINE.as_str(),
-                                Self::FORMAT_LINE.as_str(),
-                                "{",
-                                Self::ARG_0.as_str(),
-                                Self::ARG_1.as_str(),
-                                "}",
-                            ];
-                        }
-                        ::core::os::windows::codeview_annotation::<Args<__WppT0, __WppT1>>();
-                        Args::<__WppT0, __WppT1>::EVENT_ID
-                    }
-                    __wpp_emit_annotation(__wpp_phantom_data)
-                };
                 let __wpp_etw_enabled = __WPP_KEYWORD.etw_state.is_enabled(__WPP_LEVEL_U8, __WPP_KEYWORD_BITMASK);
                 #ifr_context
                 if __wpp_etw_enabled #ifr_enabled {
-                    #[repr(C)]
-                    struct __WppData<__WppT0: ::wpp::etw::DescriptorBlock, __WppT1: ::wpp::etw::DescriptorBlock>(
-                        ::wpp::etw::EVENT_DATA_DESCRIPTOR, __WppT0, __WppT1,
-                    );
-                    let __wpp_blocks = __WppData(
-                        ::wpp::etw::EVENT_DATA_DESCRIPTOR {
-                            Ptr: &__WPP_DECODE_GUID as *const ::wpp::GUID as usize,
-                            Size: ::core::mem::size_of::<::wpp::GUID>() as u32,
-                            Reserved: ::wpp::etw::EVENT_DATA_DESCRIPTOR_TYPE_RESERVED1,
-                        },
-                        ::wpp::WppField::descriptors(&__f0),
-                        ::wpp::WppField::descriptors(&__f1),
-                    );
-                    let __wpp_data = unsafe { ::wpp::etw::event_data(&__wpp_blocks) };
-                    if __wpp_etw_enabled {
-                        let __wpp_evt_desc = ::wpp::etw::EVENT_DESCRIPTOR {
-                            Id: __wpp_event_id,
-                            Version: 0,
-                            Channel: 0,
-                            Level: __WPP_LEVEL_U8,
-                            Opcode: 0,
-                            Task: 0,
-                            Keyword: __WPP_KEYWORD_BITMASK,
-                        };
-                        unsafe {
-                            ::wpp::etw::write(
-                                __WPP_KEYWORD.etw_state.reg_handle(),
-                                &__wpp_evt_desc,
-                                __wpp_data.len() as u32,
-                                __wpp_data.as_ptr(),
+                    match (42u32, "hello",) {
+                    (__f0, __f1,) => {
+                    let __wpp_event_id = {
+                        let __wpp_phantom_data = ::core::marker::PhantomData;
+                        #[allow(clippy::too_many_arguments)]
+                        fn __wpp_infer_arg_types<__WppT0, __WppT1>(
+                            _: &::core::marker::PhantomData<(__WppT0, __WppT1,)>,
+                            _: &__WppT0,
+                            _: &__WppT1
+                        ) {}
+                        __wpp_infer_arg_types(&__wpp_phantom_data, &__f0, &__f1);
+                        #[inline(always)]
+                        fn __wpp_emit_annotation<__WppT0: ::wpp::WppField, __WppT1: ::wpp::WppField>(
+                            _: ::core::marker::PhantomData<(__WppT0, __WppT1,)>,
+                        ) -> u16 {
+                            struct Args<__WppT0, __WppT1>(
+                                ::core::marker::PhantomData<(__WppT0, __WppT1,)>
                             );
+                            impl<
+                                __WppT0: ::wpp::WppField,
+                                __WppT1: ::wpp::WppField
+                            > Args<__WppT0, __WppT1> {
+                                const EVENT_ID: u16 = ::wpp::field::compute_event_id(
+                                    " u32_val: {}, str_val: {}",
+                                    &[__WppT0::TYPE_NAME, __WppT1::TYPE_NAME],
+                                    &[__WppT0::FORMAT_SPEC, __WppT1::FORMAT_SPEC],
+                                );
+                                const FORMAT_LINE: ::wpp::field::AnnotationString<512> = ::wpp::field::AnnotationString::event_format_line(
+                                    "device_rs105",
+                                    Self::EVENT_ID,
+                                    &[
+                                        "%0 u32_val: %10",
+                                        __WppT0::FORMAT_SPEC,
+                                        ", str_val: %11",
+                                        __WppT1::FORMAT_SPEC,
+                                        "\" //   LEVEL=",
+                                        __WPP_LEVEL_NAME,
+                                        " FLAGS=",
+                                        __WPP_KEYWORD.name,
+                                    ],
+                                );
+                                const ARG_0: ::wpp::field::AnnotationString<150> = ::wpp::field::AnnotationString::concat(
+                                    "42u32, ",
+                                    __WppT0::TYPE_NAME,
+                                    " -- 10",
+                                );
+                                const ARG_1: ::wpp::field::AnnotationString<150> = ::wpp::field::AnnotationString::concat(
+                                    "\"hello\", ",
+                                    __WppT1::TYPE_NAME,
+                                    " -- 11",
+                                );
+                            }
+                            impl<
+                                __WppT0: ::wpp::WppField,
+                                __WppT1: ::wpp::WppField
+                            > ::core::os::windows::CodeViewAnnotationArgs
+                            for Args<__WppT0, __WppT1> {
+                                const ARGS: &'static [&'static str] = &[
+                                    "TMF:",
+                                    __WPP_HEADER_LINE.as_str(),
+                                    Self::FORMAT_LINE.as_str(),
+                                    "{",
+                                    Self::ARG_0.as_str(),
+                                    Self::ARG_1.as_str(),
+                                    "}",
+                                ];
+                            }
+                            ::core::os::windows::codeview_annotation::<Args<__WppT0, __WppT1>>();
+                            Args::<__WppT0, __WppT1>::EVENT_ID
                         }
+                        __wpp_emit_annotation(__wpp_phantom_data)
+                    };
+                    #[cold]
+                    #[inline(never)]
+                    #[allow(clippy::too_many_arguments)]
+                    fn __wpp_write<__WppT0: ::wpp::WppField, __WppT1: ::wpp::WppField>(
+                        __wpp_etw_enabled: bool,
+                        #ifr_param
+                        __wpp_event_id: u16,
+                        __f0: &__WppT0,
+                        __f1: &__WppT1
+                    ) {
+                        let __p0 = ::wpp::WppField::prepare(__f0);
+                        let __p1 = ::wpp::WppField::prepare(__f1);
+                        #[repr(C)]
+                        struct __WppData<__WppT0: ::wpp::etw::DescriptorBlock, __WppT1: ::wpp::etw::DescriptorBlock>(
+                            ::wpp::etw::EVENT_DATA_DESCRIPTOR, __WppT0, __WppT1,
+                        );
+                        let __wpp_blocks = __WppData(
+                            ::wpp::etw::EVENT_DATA_DESCRIPTOR {
+                                Ptr: &__WPP_DECODE_GUID as *const ::wpp::GUID as usize,
+                                Size: ::core::mem::size_of::<::wpp::GUID>() as u32,
+                                Reserved: ::wpp::etw::EVENT_DATA_DESCRIPTOR_TYPE_RESERVED1,
+                            },
+                            ::wpp::WppField::descriptors(__f0, &__p0),
+                            ::wpp::WppField::descriptors(__f1, &__p1),
+                        );
+                        let __wpp_data = unsafe { ::wpp::etw::event_data(&__wpp_blocks) };
+                        if __wpp_etw_enabled {
+                            let __wpp_evt_desc = ::wpp::etw::EVENT_DESCRIPTOR {
+                                Id: __wpp_event_id,
+                                Version: 0,
+                                Channel: 0,
+                                Level: __WPP_LEVEL_U8,
+                                Opcode: 0,
+                                Task: 0,
+                                Keyword: __WPP_KEYWORD_BITMASK,
+                            };
+                            unsafe {
+                                ::wpp::etw::write(
+                                    __WPP_KEYWORD.etw_state.reg_handle(),
+                                    &__wpp_evt_desc,
+                                    __wpp_data.len() as u32,
+                                    __wpp_data.as_ptr(),
+                                );
+                            }
+                        }
+                        #expected_ifr
                     }
-                    #expected_ifr
-                }
-                }
+                    __wpp_write(
+                        __wpp_etw_enabled,
+                        #ifr_arg
+                        __wpp_event_id,
+                        &__f0,
+                        &__f1
+                    );
+                    }
+                    }
                 }
             }
         }
@@ -680,6 +772,33 @@ mod tests {
     fn annotation_prefix_preserves_other_expressions() {
         let expression: Expr = syn::parse_str("value").unwrap();
         assert_eq!(annotation_argument_prefix(&expression), "value, ");
+    }
+
+    #[test]
+    fn annotation_prefix_sanitizes_commas_newlines_non_ascii_and_caps_length() {
+        let accented: Expr = syn::parse_str("'é'").unwrap();
+        assert_eq!(annotation_argument_prefix(&accented), "'\\u{e9}', ");
+
+        let emoji_ref: Expr = syn::parse_str("&'😀'").unwrap();
+        assert_eq!(annotation_argument_prefix(&emoji_ref), "& '\\u{1f600}', ");
+
+        let comma: Expr = syn::parse_str("','").unwrap();
+        assert_eq!(annotation_argument_prefix(&comma), "'.', ");
+
+        let call_comma: Expr = syn::parse_str("helper(a, b)").unwrap();
+        assert_eq!(annotation_argument_prefix(&call_comma), "helper (a . b), ");
+
+        let multiline_raw: Expr = syn::parse_str("r\"a\nb\"").unwrap();
+        assert_eq!(annotation_argument_prefix(&multiline_raw), "r\"a b\", ");
+
+        // Long Unicode literal must stay within MAX_ANNOTATION_ARG_LEN without
+        // splitting a `\u{...}` escape sequence.
+        let long_unicode: Expr = syn::parse_str("\"😀😀😀😀😀😀😀😀😀😀\"").unwrap();
+        let prefix = annotation_argument_prefix(&long_unicode);
+        assert!(prefix.is_ascii());
+        assert!(prefix.len() <= MAX_ANNOTATION_ARG_LEN + 2);
+        let label = prefix.strip_suffix(", ").unwrap();
+        assert!(label.ends_with('}'));
     }
 
     fn assert_path_eq(actual: &Path, expected: &str) {

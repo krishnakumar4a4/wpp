@@ -7,6 +7,7 @@
 #![feature(core_os)]
 
 use std::{
+    borrow::Cow,
     ffi::{CStr, CString},
     rc::Rc,
     sync::Arc,
@@ -14,7 +15,17 @@ use std::{
 
 use ProviderA::Keyword::*;
 use ProviderB::Keyword::*;
-use wpp::{Level::*, WppField, trace, wpp_control_guids};
+use wpp::{
+    Level::*,
+    SpillStr,
+    StackStr,
+    WppField,
+    ascii,
+    etw::{BorrowedDescriptor, DescriptorBlock},
+    trace,
+    utf16,
+    wpp_control_guids,
+};
 
 const SOME_CONST_VALUE: usize = 1024 * 40;
 
@@ -27,11 +38,15 @@ impl CustomHexField {
 }
 
 impl WppField for CustomHexField {
+    type Prepared = ();
+
     const FORMAT_SPEC: &'static str = "!#x!";
     const TYPE_NAME: &'static str = "ItemLong";
 
-    fn as_bytes(&self) -> &[u8] {
-        &self.0
+    fn prepare(&self) {}
+
+    fn descriptors<'a>(&'a self, _: &'a ()) -> impl DescriptorBlock + 'a {
+        [BorrowedDescriptor::new(&self.0)]
     }
 }
 
@@ -130,6 +145,42 @@ fn main() {
         "",
         String::from("before\0after").as_str(),
         42_u32
+    );
+
+    // Unicode scalar values (`char` and `&char`), including ASCII, BMP,
+    // supplementary-plane surrogate pairs, comma literal, and NUL followed by
+    // another field.
+    let emoji = '😀';
+    trace!(
+        Info,
+        Literals,
+        "Chars: ascii={}, accented={}, cjk={}, emoji={}, comma={}, nul=[{}], after={}",
+        'A',
+        'é',
+        '中',
+        &emoji,
+        ',',
+        '\0',
+        42_u32
+    );
+
+    // Explicit string scenarios: ASCII (`ItemPString`), native UTF-16
+    // (`ItemPWString`), stack-only truncating UTF-8, stack+spill UTF-8,
+    // `Cow<str>`, and smart-pointer strings (`Box<str>`, `Rc<String>`,
+    // `Arc<str>`).
+    let fixtures = make_string_fixtures();
+    trace!(
+        Info,
+        Literals,
+        "String scenarios: ascii={}, utf16={}, trunc={}, wide={}, cow={}, box={}, rc={}, arc={}",
+        ascii("ascii-zero-alloc"),
+        utf16(fixtures.native_utf16.as_slice()),
+        StackStr::<_, 4>("truncate-me"),
+        SpillStr::<_, 4>("spill-to-heap-😀"),
+        &fixtures.cow_str,
+        &fixtures.boxed_str,
+        &fixtures.rc_string,
+        &fixtures.arc_str
     );
 
     // Signed and unsigned literals, including byte values rendered as decimals.
@@ -252,7 +303,26 @@ fn main() {
     unsafe { wpp_tracing::cleanup() };
 }
 
-fn trace_generic_values<T: wpp::IntoWppField, U: wpp::IntoWppField>(first: T, second: U) {
+struct StringFixtures {
+    native_utf16: Vec<u16>,
+    cow_str: Cow<'static, str>,
+    boxed_str: Box<str>,
+    rc_string: Rc<String>,
+    arc_str: Arc<str>,
+}
+
+#[inline(never)]
+fn make_string_fixtures() -> StringFixtures {
+    StringFixtures {
+        native_utf16: "utf16-é😀".encode_utf16().collect(),
+        cow_str: Cow::Borrowed("cow-str"),
+        boxed_str: Box::from("box-str"),
+        rc_string: Rc::new(String::from("rc-str")),
+        arc_str: Arc::from("arc-str"),
+    }
+}
+
+fn trace_generic_values<T: wpp::WppField, U: wpp::WppField>(first: T, second: U) {
     trace!(
         Info,
         Generics, "Generic values: first={}, second={}", first, second

@@ -79,17 +79,25 @@ pub fn generate(input: TokenStream) -> Result<TokenStream> {
         impl ::wpp::WppField for #enum_name {
             const TYPE_NAME: &'static str = #type_name;
             const FORMAT_SPEC: &'static str = "!s!";
+            type Prepared = ();
 
             #[inline]
-            fn as_bytes(&self) -> &[u8] {
+            fn prepare(&self) {}
+
+            #[inline]
+            fn descriptors<'a>(
+                &'a self,
+                _: &'a (),
+            ) -> impl ::wpp::etw::DescriptorBlock + 'a {
                 // SAFETY: The fieldless enum has the selected integer repr,
-                // so its discriminant is initialized and has no padding.
-                unsafe {
+                // so its discriminant is initialized and has no padding, and
+                // the returned descriptor borrows directly from `self` for `'a`.
+                [::wpp::etw::BorrowedDescriptor::new(unsafe {
                     ::core::slice::from_raw_parts(
                         (self as *const Self).cast::<u8>(),
                         ::core::mem::size_of::<#wire_type>(),
                     )
-                }
+                })]
             }
         }
     })

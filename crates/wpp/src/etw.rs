@@ -33,7 +33,8 @@ pub struct EVENT_DATA_DESCRIPTOR {
     pub Reserved: u32,
 }
 
-#[doc(hidden)]
+/// Lifetime-bound ETW/IFR event data descriptor pointing to a borrowed byte
+/// slice.
 #[repr(transparent)]
 pub struct BorrowedDescriptor<'a>(EVENT_DATA_DESCRIPTOR, PhantomData<&'a [u8]>);
 
@@ -57,7 +58,7 @@ mod sealed {
     impl Block for [super::BorrowedDescriptor<'_>; 2] {}
 }
 
-#[doc(hidden)]
+/// Sealed descriptor block returned by [`crate::WppField::descriptors`].
 pub trait DescriptorBlock: sealed::Block {}
 impl DescriptorBlock for [BorrowedDescriptor<'_>; 1] {}
 impl DescriptorBlock for [BorrowedDescriptor<'_>; 2] {}
@@ -69,6 +70,14 @@ impl DescriptorBlock for [BorrowedDescriptor<'_>; 2] {}
 #[doc(hidden)]
 #[inline]
 pub unsafe fn event_data<T>(data: &T) -> &[EVENT_DATA_DESCRIPTOR] {
+    const {
+        assert!(mem::align_of::<T>() == mem::align_of::<EVENT_DATA_DESCRIPTOR>());
+        assert!(mem::size_of::<T>().is_multiple_of(mem::size_of::<EVENT_DATA_DESCRIPTOR>()));
+        assert!(
+            mem::size_of::<T>() / mem::size_of::<EVENT_DATA_DESCRIPTOR>() <= 128,
+            "ETW events support at most 128 descriptors"
+        );
+    }
     let count = mem::size_of::<T>() / mem::size_of::<EVENT_DATA_DESCRIPTOR>();
     #[cfg(feature = "ifr")]
     const {
