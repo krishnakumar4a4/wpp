@@ -10,14 +10,12 @@ use std::{
 
 use wpp::{
     AsciiStr,
-    MAX_UTF16_UNITS,
     SpillStr,
     StackStr,
     Utf16Str,
     WppField,
-    ascii,
     etw::{BorrowedDescriptor, DescriptorBlock, EVENT_DATA_DESCRIPTOR, event_data},
-    utf16,
+    utf16::MAX_UTF16_UNITS,
 };
 
 struct CustomField([u8; 4]);
@@ -281,16 +279,16 @@ fn ascii_strings_borrow_zero_copy_and_prefix_byte_length() {
     }
 
     for text in ["", "hello", "a\0b", "é"] {
-        check(ascii(text), text.as_ptr(), text.len() as u16);
+        check(AsciiStr(text), text.as_ptr(), text.len() as u16);
     }
 
     let mut owned = "x".repeat(u16::MAX as usize - 1);
     owned.push('x');
-    check(ascii(owned.as_str()), owned.as_ptr(), u16::MAX);
+    check(AsciiStr(owned.as_str()), owned.as_ptr(), u16::MAX);
     owned.pop();
     owned.push('é');
     let buffer = owned.as_ptr();
-    check(ascii(owned), buffer, u16::MAX - 1);
+    check(AsciiStr(owned), buffer, u16::MAX - 1);
 }
 
 #[test]
@@ -299,7 +297,7 @@ fn native_utf16_strings_borrow_zero_copy_and_respect_surrogate_limit() {
     assert_eq!(<Utf16Str<&[u16]> as WppField>::FORMAT_SPEC, "!s!");
 
     let sample: Vec<u16> = "Hi 😀".encode_utf16().collect();
-    let segs = collect_segments(&utf16(sample.as_slice()));
+    let segs = collect_segments(&Utf16Str(sample.as_slice()));
     assert_eq!(segs.len(), 2);
     assert_eq!(segs[0].1, ((sample.len() * 2) as u16).to_le_bytes());
     assert_eq!(segs[1].0, sample.as_ptr() as usize);
@@ -307,11 +305,12 @@ fn native_utf16_strings_borrow_zero_copy_and_respect_surrogate_limit() {
 
     // Owned containers (`Vec<u16>`, `Box<[u16]>`) work via `AsRef<[u16]>`.
     let boxed: Box<[u16]> = sample.clone().into_boxed_slice();
-    assert_eq!(collect_segments(&utf16(boxed))[1].1, segs[1].1);
+    assert_eq!(collect_segments(&Utf16Str(boxed))[1].1, segs[1].1);
 
-    // Empty slice produces 0-byte length prefix.
-    let empty_segs = collect_segments(&utf16(&[][..]));
+    // Empty slice produces 0-byte length prefix and non-null sentinel pointer.
+    let empty_segs = collect_segments(&Utf16Str(&[][..]));
     assert_eq!(empty_segs[0].1, [0x00, 0x00]);
+    assert_ne!(empty_segs[1].0, 0);
     assert!(empty_segs[1].1.is_empty());
 
     // Clamping at MAX_UTF16_UNITS backs off when a high surrogate sits at the
@@ -319,7 +318,7 @@ fn native_utf16_strings_borrow_zero_copy_and_respect_surrogate_limit() {
     let mut huge = vec![b'a' as u16; MAX_UTF16_UNITS + 1];
     huge[MAX_UTF16_UNITS - 1] = 0xD83D;
     huge[MAX_UTF16_UNITS] = 0xDE00;
-    let clamped_segs = collect_segments(&utf16(huge.as_slice()));
+    let clamped_segs = collect_segments(&Utf16Str(huge.as_slice()));
     let expected_bytes = ((MAX_UTF16_UNITS - 1) * 2) as u16;
     assert_eq!(clamped_segs[0].1, expected_bytes.to_le_bytes());
     assert_eq!(clamped_segs[1].1.len(), usize::from(expected_bytes));
@@ -356,16 +355,13 @@ fn spill_strings_stay_inline_when_small_and_spill_only_tail_when_large() {
     assert_eq!(<SpillStr<&str, 4> as WppField>::FORMAT_SPEC, "!s!");
 
     let small = SpillStr::<_, 4>("abcd");
-    let small_prep = small.prepare();
-    assert!(!small_prep.is_heap());
     let small_segs = collect_segments(&small);
     assert_eq!(small_segs.len(), 2);
+    assert_ne!(small_segs[1].0, 0);
     assert!(small_segs[1].1.is_empty());
     assert_eq!(wire_bytes(&small), encode_expected_pwstring("abcd"));
 
     let spilled_ascii = SpillStr::<_, 4>("abcdefgh");
-    let spilled_ascii_prep = spilled_ascii.prepare();
-    assert!(spilled_ascii_prep.is_heap());
     let spilled_segs = collect_segments(&spilled_ascii);
     // First 4 units + 2-byte total length prefix stay inline (10 B);
     // only the remaining 4 units (8 B) spill to the heap.
@@ -377,8 +373,8 @@ fn spill_strings_stay_inline_when_small_and_spill_only_tail_when_large() {
     );
 
     let spilled_unicode = SpillStr::<_, 4>("héllo 😀 world");
-    let spilled_unicode_prep = spilled_unicode.prepare();
-    assert!(spilled_unicode_prep.is_heap());
+    let unicode_segs = collect_segments(&spilled_unicode);
+    assert!(!unicode_segs[1].1.is_empty());
     assert_eq!(
         wire_bytes(&spilled_unicode),
         encode_expected_pwstring("héllo 😀 world")

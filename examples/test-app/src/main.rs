@@ -8,7 +8,7 @@ use std::{borrow::Cow, ffi::CStr, rc::Rc, sync::Arc};
 
 use SecondProvider::Keyword::*;
 use TestApp::Keyword::*;
-use wpp::{Level::*, SpillStr, StackStr, ascii, trace, utf16, wpp_control_guids};
+use wpp::{AsciiStr, Level::*, SpillStr, StackStr, Utf16Str, trace, wpp_control_guids};
 
 const SOME_CONST_VALUE: usize = 1024 * 40;
 
@@ -149,9 +149,9 @@ fn main() -> Result<(), &'static str> {
     trace!(
         Info,
         Literals,
-        "Strings: ascii={}, utf16={}, trunc={}, wide={}, cow={}, box={}",
-        ascii("ascii-zero-alloc"),
-        utf16(native_utf16.as_slice()),
+        "Strings: ascii={}, utf16={}, stack={}, spill={}, cow={}, box={}",
+        AsciiStr("ascii-zero-alloc"),
+        Utf16Str(native_utf16.as_slice()),
         StackStr::<_, 4>("truncate-me"),
         SpillStr::<_, 4>("spill-to-heap-😀"),
         &cow_str,

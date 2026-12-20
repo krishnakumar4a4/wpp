@@ -16,14 +16,14 @@ use std::{
 use ProviderA::Keyword::*;
 use ProviderB::Keyword::*;
 use wpp::{
+    AsciiStr,
     Level::*,
     SpillStr,
     StackStr,
+    Utf16Str,
     WppField,
-    ascii,
     etw::{BorrowedDescriptor, DescriptorBlock},
     trace,
-    utf16,
     wpp_control_guids,
 };
 
@@ -173,8 +173,8 @@ fn main() {
         Info,
         Literals,
         "String scenarios: ascii={}, utf16={}, trunc={}, wide={}, cow={}, box={}, rc={}, arc={}",
-        ascii("ascii-zero-alloc"),
-        utf16(fixtures.native_utf16.as_slice()),
+        AsciiStr("ascii-zero-alloc"),
+        Utf16Str(fixtures.native_utf16.as_slice()),
         StackStr::<_, 4>("truncate-me"),
         SpillStr::<_, 4>("spill-to-heap-😀"),
         &fixtures.cow_str,

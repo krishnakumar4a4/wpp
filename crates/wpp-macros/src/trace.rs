@@ -67,9 +67,6 @@ fn generate_for_location(
     let param_names: Vec<_> = (0..field_count)
         .map(|i| format_ident!("__f{}", i))
         .collect();
-    let prepared_names: Vec<_> = (0..field_count)
-        .map(|i| format_ident!("__p{}", i))
-        .collect();
     let type_names: Vec<_> = (0..field_count)
         .map(|i| format_ident!("__WppT{}", i))
         .collect();
@@ -89,13 +86,10 @@ fn generate_for_location(
         format_parts.push(quote!(#trailing_segment));
     }
 
-    let decode_descriptor = quote! {
-        ::wpp::etw::EVENT_DATA_DESCRIPTOR {
-            Ptr: &__WPP_DECODE_GUID as *const ::wpp::GUID as usize,
-            Size: ::core::mem::size_of::<::wpp::GUID>() as u32,
-            Reserved: ::wpp::etw::EVENT_DATA_DESCRIPTOR_TYPE_RESERVED1,
-        }
-    };
+    let fields_expr = param_names
+        .iter()
+        .rev()
+        .fold(quote!(()), |acc, p| quote!((&#p, #acc)));
 
     let level_binding = quote_spanned! { level.span() =>
         const __WPP_LEVEL: ::wpp::Level = #level;
@@ -106,27 +100,11 @@ fn generate_for_location(
         const __WPP_KEYWORD: ::wpp::KeywordInfo = #keyword.info();
     };
 
-    let (ifr_context, ifr_enabled, ifr_param, ifr_arg, ifr_trace) = if cfg!(feature = "ifr") {
+    let (ifr_context, ifr_enabled, ifr_arg) = if cfg!(feature = "ifr") {
         (
             quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context();),
             quote!(|| !__wpp_auto_ctx.is_null()),
-            quote!(__wpp_auto_ctx: *mut ::core::ffi::c_void,),
             quote!(__wpp_auto_ctx,),
-            quote! {
-                if !__wpp_auto_ctx.is_null() {
-                    let mut __wpp_ifr_guid = __WPP_DECODE_GUID;
-                    unsafe {
-                        ::wpp::ifr::write(
-                            __wpp_auto_ctx,
-                            __WPP_LEVEL_U8,
-                            __WPP_KEYWORD_BITMASK as u32,
-                            &mut __wpp_ifr_guid,
-                            __wpp_event_id,
-                            &__wpp_data[1..],
-                        )
-                    };
-                }
-            },
         )
     } else {
         Default::default()
@@ -146,6 +124,13 @@ fn generate_for_location(
             ::core::module_path!(),
             &__WPP_KEYWORD.control_guid,
         );
+
+        const __WPP_META: ::wpp::etw::EventMeta = ::wpp::etw::EventMeta {
+            decode_guid: __WPP_DECODE_GUID,
+            level: __WPP_LEVEL_U8,
+            keyword_bitmask: __WPP_KEYWORD_BITMASK,
+            etw_state: __WPP_KEYWORD.etw_state,
+        };
 
         const __WPP_HEADER_LINE: ::wpp::field::AnnotationString<256> =
         ::wpp::field::AnnotationString::tmf_header_line(
@@ -233,51 +218,15 @@ fn generate_for_location(
                 __wpp_emit_annotation(__wpp_phantom_data)
             };
 
-            // Outlined cold helper keeps `Prepared` stack buffers and ETW/IFR
-            // descriptor arrays out of the caller's hot stack frame.
-            #[cold]
-            #[inline(never)]
-            #[allow(clippy::too_many_arguments)]
-            fn __wpp_write<#(#type_names: ::wpp::WppField),*>(
-                __wpp_etw_enabled: bool,
-                #ifr_param
-                __wpp_event_id: u16
-                #(, #param_names: &#type_names)*
-            ) {
-                #(let #prepared_names = ::wpp::WppField::prepare(#param_names);)*
-                #[repr(C)]
-                struct __WppData<#(#type_names: ::wpp::etw::DescriptorBlock),*>(
-                    ::wpp::etw::EVENT_DATA_DESCRIPTOR, #(#type_names,)*
+            unsafe {
+                ::wpp::etw::write_event(
+                    &__WPP_META,
+                    __wpp_etw_enabled,
+                    #ifr_arg
+                    __wpp_event_id,
+                    #fields_expr,
                 );
-                let __wpp_blocks = __WppData(
-                    #decode_descriptor,
-                    #(::wpp::WppField::descriptors(#param_names, &#prepared_names),)*
-                );
-                let __wpp_data = unsafe { ::wpp::etw::event_data(&__wpp_blocks) };
-                if __wpp_etw_enabled {
-                    let __wpp_evt_desc = ::wpp::etw::EVENT_DESCRIPTOR {
-                        Id: __wpp_event_id, Version: 0, Channel: 0, Level: __WPP_LEVEL_U8,
-                        Opcode: 0, Task: 0, Keyword: __WPP_KEYWORD_BITMASK,
-                    };
-
-                    unsafe {
-                        ::wpp::etw::write(
-                            __WPP_KEYWORD.etw_state.reg_handle(),
-                            &__wpp_evt_desc,
-                            __wpp_data.len() as u32,
-                            __wpp_data.as_ptr(),
-                        );
-                    }
-                }
-                #ifr_trace
             }
-
-            __wpp_write(
-                __wpp_etw_enabled,
-                #ifr_arg
-                __wpp_event_id
-                #(, &#param_names)*
-            );
             }
             }
         }
@@ -339,32 +288,21 @@ fn annotation_argument_prefix(arg: &Expr) -> String {
     {
         let mut sanitized = String::with_capacity(expression.len().min(MAX_ANNOTATION_ARG_LEN));
         for ch in expression.chars() {
-            match ch {
-                ',' => {
-                    if sanitized.len() + 1 > MAX_ANNOTATION_ARG_LEN {
-                        break;
-                    }
-                    sanitized.push('.');
+            if ch.is_ascii() {
+                if sanitized.len() + 1 > MAX_ANNOTATION_ARG_LEN {
+                    break;
                 }
-                '\r' | '\n' => {
-                    if sanitized.len() + 1 > MAX_ANNOTATION_ARG_LEN {
-                        break;
-                    }
-                    sanitized.push(' ');
+                sanitized.push(match ch {
+                    ',' => '.',
+                    '\r' | '\n' => ' ',
+                    _ => ch,
+                });
+            } else {
+                let escaped: String = ch.escape_unicode().collect();
+                if sanitized.len() + escaped.len() > MAX_ANNOTATION_ARG_LEN {
+                    break;
                 }
-                ch if ch.is_ascii() => {
-                    if sanitized.len() + 1 > MAX_ANNOTATION_ARG_LEN {
-                        break;
-                    }
-                    sanitized.push(ch);
-                }
-                ch => {
-                    let escaped: String = ch.escape_unicode().collect();
-                    if sanitized.len() + escaped.len() > MAX_ANNOTATION_ARG_LEN {
-                        break;
-                    }
-                    sanitized.push_str(&escaped);
-                }
+                sanitized.push_str(&escaped);
             }
         }
         expression = sanitized;
@@ -514,28 +452,11 @@ mod tests {
             .unwrap()
             .to_string();
 
-        let (ifr_context, ifr_enabled, ifr_param, ifr_arg, expected_ifr) = if cfg!(feature = "ifr")
-        {
+        let (ifr_context, ifr_enabled, ifr_arg) = if cfg!(feature = "ifr") {
             (
                 quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context();),
                 quote!(|| !__wpp_auto_ctx.is_null()),
-                quote!(__wpp_auto_ctx: *mut ::core::ffi::c_void,),
                 quote!(__wpp_auto_ctx,),
-                quote! {
-                    if !__wpp_auto_ctx.is_null() {
-                        let mut __wpp_ifr_guid = __WPP_DECODE_GUID;
-                        unsafe {
-                            ::wpp::ifr::write(
-                                __wpp_auto_ctx,
-                                __WPP_LEVEL_U8,
-                                __WPP_KEYWORD_BITMASK as u32,
-                                &mut __wpp_ifr_guid,
-                                __wpp_event_id,
-                                &__wpp_data[1..],
-                            )
-                        };
-                    }
-                },
             )
         } else {
             Default::default()
@@ -553,6 +474,12 @@ mod tests {
                     ::core::module_path!(),
                     &__WPP_KEYWORD.control_guid,
                 );
+                const __WPP_META: ::wpp::etw::EventMeta = ::wpp::etw::EventMeta {
+                    decode_guid: __WPP_DECODE_GUID,
+                    level: __WPP_LEVEL_U8,
+                    keyword_bitmask: __WPP_KEYWORD_BITMASK,
+                    etw_state: __WPP_KEYWORD.etw_state,
+                };
                 const __WPP_HEADER_LINE: ::wpp::field::AnnotationString<256> = ::wpp::field::AnnotationString::tmf_header_line(
                     &__WPP_DECODE_GUID,
                     __WPP_KEYWORD.provider_name,
@@ -633,60 +560,15 @@ mod tests {
                         }
                         __wpp_emit_annotation(__wpp_phantom_data)
                     };
-                    #[cold]
-                    #[inline(never)]
-                    #[allow(clippy::too_many_arguments)]
-                    fn __wpp_write<__WppT0: ::wpp::WppField, __WppT1: ::wpp::WppField>(
-                        __wpp_etw_enabled: bool,
-                        #ifr_param
-                        __wpp_event_id: u16,
-                        __f0: &__WppT0,
-                        __f1: &__WppT1
-                    ) {
-                        let __p0 = ::wpp::WppField::prepare(__f0);
-                        let __p1 = ::wpp::WppField::prepare(__f1);
-                        #[repr(C)]
-                        struct __WppData<__WppT0: ::wpp::etw::DescriptorBlock, __WppT1: ::wpp::etw::DescriptorBlock>(
-                            ::wpp::etw::EVENT_DATA_DESCRIPTOR, __WppT0, __WppT1,
+                    unsafe {
+                        ::wpp::etw::write_event(
+                            &__WPP_META,
+                            __wpp_etw_enabled,
+                            #ifr_arg
+                            __wpp_event_id,
+                            (&__f0, (&__f1, ())),
                         );
-                        let __wpp_blocks = __WppData(
-                            ::wpp::etw::EVENT_DATA_DESCRIPTOR {
-                                Ptr: &__WPP_DECODE_GUID as *const ::wpp::GUID as usize,
-                                Size: ::core::mem::size_of::<::wpp::GUID>() as u32,
-                                Reserved: ::wpp::etw::EVENT_DATA_DESCRIPTOR_TYPE_RESERVED1,
-                            },
-                            ::wpp::WppField::descriptors(__f0, &__p0),
-                            ::wpp::WppField::descriptors(__f1, &__p1),
-                        );
-                        let __wpp_data = unsafe { ::wpp::etw::event_data(&__wpp_blocks) };
-                        if __wpp_etw_enabled {
-                            let __wpp_evt_desc = ::wpp::etw::EVENT_DESCRIPTOR {
-                                Id: __wpp_event_id,
-                                Version: 0,
-                                Channel: 0,
-                                Level: __WPP_LEVEL_U8,
-                                Opcode: 0,
-                                Task: 0,
-                                Keyword: __WPP_KEYWORD_BITMASK,
-                            };
-                            unsafe {
-                                ::wpp::etw::write(
-                                    __WPP_KEYWORD.etw_state.reg_handle(),
-                                    &__wpp_evt_desc,
-                                    __wpp_data.len() as u32,
-                                    __wpp_data.as_ptr(),
-                                );
-                            }
-                        }
-                        #expected_ifr
                     }
-                    __wpp_write(
-                        __wpp_etw_enabled,
-                        #ifr_arg
-                        __wpp_event_id,
-                        &__f0,
-                        &__f1
-                    );
                     }
                     }
                 }

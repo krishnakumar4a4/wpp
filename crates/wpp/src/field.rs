@@ -52,107 +52,40 @@ pub trait WppField {
     fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a;
 }
 
-impl<T: WppField + ?Sized> WppField for &T {
-    type Prepared = T::Prepared;
+// Primitives, derived enums, `f32`, and `Utf16Str` serialize native-endian
+// bytes directly, while WPP/ETW decoders expect little-endian payloads.
+const _: () = assert!(
+    cfg!(target_endian = "little"),
+    "WPP serialization requires a little-endian target"
+);
 
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
+macro_rules! impl_wpp_field_deref {
+    ($($ty:ty $(: $bound:path)?),* $(,)?) => {
+        $(
+            impl<T: WppField + ?Sized $(+ $bound)?> WppField for $ty {
+                type Prepared = T::Prepared;
 
-    #[inline]
-    fn prepare(&self) -> Self::Prepared {
-        T::prepare(*self)
-    }
+                const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
+                const TYPE_NAME: &'static str = T::TYPE_NAME;
 
-    #[inline]
-    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        T::descriptors(*self, prepared)
-    }
+                #[inline]
+                fn prepare(&self) -> Self::Prepared {
+                    T::prepare(&**self)
+                }
+
+                #[inline]
+                fn descriptors<'a>(
+                    &'a self,
+                    prepared: &'a Self::Prepared,
+                ) -> impl DescriptorBlock + 'a {
+                    T::descriptors(&**self, prepared)
+                }
+            }
+        )*
+    };
 }
 
-impl<T: WppField + ?Sized> WppField for &mut T {
-    type Prepared = T::Prepared;
-
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
-
-    #[inline]
-    fn prepare(&self) -> Self::Prepared {
-        T::prepare(*self)
-    }
-
-    #[inline]
-    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        T::descriptors(*self, prepared)
-    }
-}
-
-impl<T: WppField + ?Sized> WppField for Box<T> {
-    type Prepared = T::Prepared;
-
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
-
-    #[inline]
-    fn prepare(&self) -> Self::Prepared {
-        T::prepare(self)
-    }
-
-    #[inline]
-    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        T::descriptors(self, prepared)
-    }
-}
-
-impl<T: WppField + ?Sized> WppField for Rc<T> {
-    type Prepared = T::Prepared;
-
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
-
-    #[inline]
-    fn prepare(&self) -> Self::Prepared {
-        T::prepare(self)
-    }
-
-    #[inline]
-    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        T::descriptors(self, prepared)
-    }
-}
-
-impl<T: WppField + ?Sized> WppField for Arc<T> {
-    type Prepared = T::Prepared;
-
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
-
-    #[inline]
-    fn prepare(&self) -> Self::Prepared {
-        T::prepare(self)
-    }
-
-    #[inline]
-    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        T::descriptors(self, prepared)
-    }
-}
-
-impl<T: ToOwned + WppField + ?Sized> WppField for Cow<'_, T> {
-    type Prepared = T::Prepared;
-
-    const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = T::TYPE_NAME;
-
-    #[inline]
-    fn prepare(&self) -> Self::Prepared {
-        T::prepare(self)
-    }
-
-    #[inline]
-    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        T::descriptors(self, prepared)
-    }
-}
+impl_wpp_field_deref!(&T, &mut T, Box<T>, Rc<T>, Arc<T>, Cow<'_, T>: ToOwned);
 
 macro_rules! impl_wpp_field {
     ($($ty:ty => ($name:literal, $format_spec:literal)),* $(,)?) => {
@@ -167,13 +100,12 @@ macro_rules! impl_wpp_field {
 
                 #[inline]
                 fn descriptors<'a>(&'a self, _: &'a ()) -> impl DescriptorBlock + 'a {
-                    let bytes = unsafe {
+                    [BorrowedDescriptor::new(unsafe {
                         core::slice::from_raw_parts(
                             core::ptr::from_ref(self).cast::<u8>(),
                             core::mem::size_of::<Self>(),
                         )
-                    };
-                    [BorrowedDescriptor::new(bytes)]
+                    })]
                 }
             }
         )*
@@ -236,7 +168,7 @@ impl WppField for char {
 
     #[inline]
     fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        [BorrowedDescriptor::new(prepared.as_bytes())]
+        prepared.descriptors()
     }
 }
 
@@ -271,42 +203,24 @@ impl WppField for CString {
 }
 
 #[cfg(not(feature = "kernel_mode"))]
-impl WppField for str {
-    type Prepared = Utf16Buf<DEFAULT_STACK_UTF16_UNITS>;
-
-    const FORMAT_SPEC: &'static str = "!s!";
-    const TYPE_NAME: &'static str = "ItemPWString";
-
-    #[inline]
-    fn prepare(&self) -> Self::Prepared {
-        Utf16Buf::encode_str(self)
-    }
-
-    #[inline]
-    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        let (inline, overflow) = prepared.segments();
-        [
-            BorrowedDescriptor::new(inline),
-            BorrowedDescriptor::new(overflow),
-        ]
-    }
-}
-
+type DefaultStrBuf = Utf16Buf<DEFAULT_STACK_UTF16_UNITS>;
 #[cfg(feature = "kernel_mode")]
+type DefaultStrBuf = PrefixedUtf16<DEFAULT_STACK_UTF16_UNITS>;
+
 impl WppField for str {
-    type Prepared = PrefixedUtf16<DEFAULT_STACK_UTF16_UNITS>;
+    type Prepared = DefaultStrBuf;
 
     const FORMAT_SPEC: &'static str = "!s!";
     const TYPE_NAME: &'static str = "ItemPWString";
 
     #[inline]
     fn prepare(&self) -> Self::Prepared {
-        PrefixedUtf16::from_str_truncating(self)
+        DefaultStrBuf::encode_str(self)
     }
 
     #[inline]
     fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        [BorrowedDescriptor::new(prepared.as_bytes())]
+        prepared.descriptors()
     }
 }
 
@@ -334,14 +248,8 @@ impl WppField for String {
 /// utf8`). Emits two descriptors (`[u16_le_len, raw_bytes]`) with no heap
 /// allocation or payload copy, truncating inputs over `65_535` bytes at the
 /// last UTF-8 character boundary that fits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub struct AsciiStr<S>(pub S);
-
-/// Wraps a string for zero-copy `ItemPString` serialization.
-#[inline]
-pub const fn ascii<S>(value: S) -> AsciiStr<S> {
-    AsciiStr(value)
-}
 
 impl<S: AsRef<str>> WppField for AsciiStr<S> {
     type Prepared = [u8; 2];
@@ -379,17 +287,9 @@ impl<S: AsRef<str>> WppField for AsciiStr<S> {
 /// slice borrowed from a Windows `UNICODE_STRING`), emitting two descriptors
 /// (`[u16_le_byte_len, utf16_le_bytes]`). Inputs exceeding `32_767` code units
 /// (`65_534` bytes) are truncated without splitting a surrogate pair.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub struct Utf16Str<S>(pub S);
 
-/// Wraps a native UTF-16 code-unit slice for zero-copy `ItemPWString`
-/// serialization.
-#[inline]
-pub const fn utf16<S>(value: S) -> Utf16Str<S> {
-    Utf16Str(value)
-}
-
-#[cfg(target_endian = "little")]
 impl<S: AsRef<[u16]>> WppField for Utf16Str<S> {
     type Prepared = [u8; 2];
 
@@ -406,8 +306,8 @@ impl<S: AsRef<[u16]>> WppField for Utf16Str<S> {
     fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
         let byte_len = usize::from(u16::from_le_bytes(*prepared));
         let slice = self.0.as_ref();
-        // SAFETY: On little-endian targets, `&[u16]` bytes are already
-        // valid UTF-16LE with no padding, and `byte_len <= slice.len() * 2`.
+        // SAFETY: Target is verified little-endian, `&[u16]` has no padding,
+        // and `byte_len <= slice.len() * 2`.
         let bytes = unsafe { core::slice::from_raw_parts(slice.as_ptr().cast::<u8>(), byte_len) };
         [
             BorrowedDescriptor::new(prepared),
@@ -422,7 +322,7 @@ impl<S: AsRef<[u16]>> WppField for Utf16Str<S> {
 /// Never allocates on the heap (safe at any kernel IRQL, including
 /// `>= DISPATCH_LEVEL`). Encodes up to `N` UTF-16 code units on the stack and
 /// truncates the remainder without splitting a surrogate pair.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub struct StackStr<S, const N: usize = DEFAULT_STACK_UTF16_UNITS>(pub S);
 
 impl<S> StackStr<S> {
@@ -442,12 +342,12 @@ impl<S: AsRef<str>, const N: usize> WppField for StackStr<S, N> {
 
     #[inline]
     fn prepare(&self) -> Self::Prepared {
-        PrefixedUtf16::from_str_truncating(self.0.as_ref())
+        PrefixedUtf16::encode_str(self.0.as_ref())
     }
 
     #[inline]
     fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        [BorrowedDescriptor::new(prepared.as_bytes())]
+        prepared.descriptors()
     }
 }
 
@@ -459,7 +359,7 @@ impl<S: AsRef<str>, const N: usize> WppField for StackStr<S, N> {
 /// remaining overflow units (up to `32_767` units total) to a `Vec<u16>` via
 /// `try_reserve_exact`; if allocation fails, the already-encoded inline stack
 /// prefix is emitted instead of panicking.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub struct SpillStr<S, const N: usize = DEFAULT_STACK_UTF16_UNITS>(pub S);
 
 impl<S> SpillStr<S> {
@@ -484,11 +384,7 @@ impl<S: AsRef<str>, const N: usize> WppField for SpillStr<S, N> {
 
     #[inline]
     fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        let (inline, overflow) = prepared.segments();
-        [
-            BorrowedDescriptor::new(inline),
-            BorrowedDescriptor::new(overflow),
-        ]
+        prepared.descriptors()
     }
 }
 

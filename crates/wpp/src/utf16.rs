@@ -5,8 +5,10 @@
 //!
 //! `ItemPWString` frames a UTF-16LE payload with a little-endian `u16` **byte**
 //! length (always even, at most `65_534` bytes / `32_767` `u16` code units).
-//! Storing that 2-byte prefix inline at the start of the buffer allows both
-//! ETW and IFR to emit the entire field as a single descriptor segment.
+//! [`PrefixedUtf16`] stores that 2-byte prefix inline for single-descriptor
+//! emission (`char`, [`crate::StackStr`]); [`Utf16Buf`] pairs it with an
+//! optional heap overflow tail for two-descriptor emission ([`crate::SpillStr`]
+//! and user-mode `str`/`String`).
 
 use alloc::vec::Vec;
 use core::{
@@ -15,9 +17,7 @@ use core::{
     slice,
 };
 
-/// Non-null zero-length slice used when an optional trailing segment is empty,
-/// ensuring IFR's null-terminated `WppAutoLogTrace` varargs never see `NULL`.
-static EMPTY_SEGMENT: [u8; 1] = [0];
+use crate::etw::BorrowedDescriptor;
 
 /// Maximum number of UTF-16 code units representable by a WPP `ItemPWString`
 /// (`32_767` code units = `65_534` bytes, the largest even `u16` byte length).
@@ -63,7 +63,7 @@ impl<const N: usize> PrefixedUtf16<N> {
     ///
     /// Never splits a UTF-16 surrogate pair.
     #[inline]
-    pub fn from_str_truncating(s: &str) -> Self {
+    pub fn encode_str(s: &str) -> Self {
         const {
             assert!(
                 N <= MAX_UTF16_UNITS,
@@ -91,10 +91,9 @@ impl<const N: usize> PrefixedUtf16<N> {
         unsafe { slice::from_raw_parts(ptr::from_ref(self).cast::<u8>(), 2 + byte_len) }
     }
 
-    /// Returns the number of initialized UTF-16 code units in this buffer.
     #[inline]
-    pub fn unit_len(&self) -> usize {
-        usize::from(u16::from_le(self.byte_len_le)) / 2
+    pub(crate) fn descriptors(&self) -> [BorrowedDescriptor<'_>; 1] {
+        [BorrowedDescriptor::new(self.as_bytes())]
     }
 }
 
@@ -136,31 +135,18 @@ impl<const N: usize> Utf16Buf<N> {
         };
         let (written, remaining) = encode_utf16_prefix(s, &mut inline.units);
 
-        if remaining.is_empty()
-            || remaining
-                .chars()
-                .next()
-                .is_none_or(|ch| written + ch.len_utf16() > MAX_UTF16_UNITS)
+        let overflow = if remaining
+            .chars()
+            .next()
+            .is_some_and(|ch| written + ch.len_utf16() <= MAX_UTF16_UNITS)
         {
-            inline.byte_len_le = ((written * 2) as u16).to_le();
-            return Self {
-                inline,
-                overflow: Vec::new(),
-            };
-        }
-
-        let max_more = MAX_UTF16_UNITS - written;
-        if let Some(overflow) = encode_utf16_tail(remaining, max_more) {
-            let total_units = written + overflow.len();
-            inline.byte_len_le = ((total_units * 2) as u16).to_le();
-            Self { inline, overflow }
+            encode_utf16_tail(remaining, MAX_UTF16_UNITS - written).unwrap_or_default()
         } else {
-            inline.byte_len_le = ((written * 2) as u16).to_le();
-            Self {
-                inline,
-                overflow: Vec::new(),
-            }
-        }
+            Vec::new()
+        };
+
+        inline.byte_len_le = (((written + overflow.len()) * 2) as u16).to_le();
+        Self { inline, overflow }
     }
 
     /// Returns `(inline_segment, overflow_segment)` whose concatenation forms
@@ -179,7 +165,7 @@ impl<const N: usize> Utf16Buf<N> {
             )
         };
         let overflow_bytes = if self.overflow.is_empty() {
-            &EMPTY_SEGMENT[..0]
+            &[]
         } else {
             // SAFETY: `self.overflow` contains initialized LE `u16` code units.
             unsafe {
@@ -189,10 +175,13 @@ impl<const N: usize> Utf16Buf<N> {
         (inline_bytes, overflow_bytes)
     }
 
-    /// Returns `true` if any overflow units spilled onto the heap.
     #[inline]
-    pub fn is_heap(&self) -> bool {
-        !self.overflow.is_empty()
+    pub(crate) fn descriptors(&self) -> [BorrowedDescriptor<'_>; 2] {
+        let (inline, overflow) = self.segments();
+        [
+            BorrowedDescriptor::new(inline),
+            BorrowedDescriptor::new(overflow),
+        ]
     }
 }
 
@@ -279,7 +268,7 @@ fn encode_utf16_tail(remaining: &str, max_units: usize) -> Option<Vec<u16>> {
 /// Computes the clamped UTF-16 unit count for a native `&[u16]` slice,
 /// avoiding splitting a surrogate pair at [`MAX_UTF16_UNITS`].
 #[inline]
-pub fn clamped_utf16_unit_len(units: &[u16]) -> usize {
+pub(crate) fn clamped_utf16_unit_len(units: &[u16]) -> usize {
     let mut len = units.len().min(MAX_UTF16_UNITS);
     if units.len() > MAX_UTF16_UNITS && len > 0 {
         // High surrogate range: 0xD800..=0xDBFF
@@ -335,20 +324,18 @@ mod tests {
 
     #[test]
     fn stack_truncation_respects_surrogate_boundaries_and_zero_cap() {
-        let empty = PrefixedUtf16::<4>::from_str_truncating("");
+        let empty = PrefixedUtf16::<4>::encode_str("");
         assert_eq!(empty.as_bytes(), &[0x00, 0x00]);
 
-        let zero_cap = PrefixedUtf16::<0>::from_str_truncating("hello");
+        let zero_cap = PrefixedUtf16::<0>::encode_str("hello");
         assert_eq!(zero_cap.as_bytes(), &[0x00, 0x00]);
 
         // "a😀" needs 1 + 2 = 3 units; with N = 2, emoji must NOT be split.
-        let truncated = PrefixedUtf16::<2>::from_str_truncating("a😀b");
-        assert_eq!(truncated.unit_len(), 1);
+        let truncated = PrefixedUtf16::<2>::encode_str("a😀b");
         assert_eq!(truncated.as_bytes(), &[0x02, 0x00, b'a', 0x00]);
 
         // With N = 3, "a😀" fits completely.
-        let exact = PrefixedUtf16::<3>::from_str_truncating("a😀b");
-        assert_eq!(exact.unit_len(), 3);
+        let exact = PrefixedUtf16::<3>::encode_str("a😀b");
         assert_eq!(
             exact.as_bytes(),
             &[0x06, 0x00, b'a', 0x00, 0x3D, 0xD8, 0x00, 0xDE]
@@ -367,13 +354,13 @@ mod tests {
     fn utf16_buf_inline_and_spill_boundaries() {
         // Empty stays inline even for N = 0.
         let empty = Utf16Buf::<0>::encode_str("");
-        assert!(!empty.is_heap());
+        assert!(empty.overflow.is_empty());
         assert_eq!(empty.segments(), (&[0x00, 0x00][..], &[][..]));
 
         // Non-empty with N = 0 keeps 2-byte prefix inline and spills only
         // units.
         let spill_zero = Utf16Buf::<0>::encode_str("hi");
-        assert!(spill_zero.is_heap());
+        assert!(!spill_zero.overflow.is_empty());
         assert_eq!(
             spill_zero.segments(),
             (&[0x04, 0x00][..], &[b'h', 0x00, b'i', 0x00][..])
@@ -381,14 +368,14 @@ mod tests {
 
         // Exact N stays inline (ASCII).
         let exact_ascii = Utf16Buf::<4>::encode_str("abcd");
-        assert!(!exact_ascii.is_heap());
+        assert!(exact_ascii.overflow.is_empty());
         assert_eq!(exact_ascii.segments().0.len(), 10);
         assert!(exact_ascii.segments().1.is_empty());
 
         // N + 1 keeps first N units inline and spills only 1 unit (2 B) to
         // heap.
         let spill_ascii = Utf16Buf::<4>::encode_str("abcde");
-        assert!(spill_ascii.is_heap());
+        assert!(!spill_ascii.overflow.is_empty());
         assert_eq!(
             spill_ascii.segments(),
             (
@@ -400,7 +387,7 @@ mod tests {
         // Unicode string whose UTF-8 byte length > N but UTF-16 unit length <=
         // N stays inline. "éééé" = 8 UTF-8 bytes, 4 UTF-16 code units.
         let inline_unicode = Utf16Buf::<4>::encode_str("éééé");
-        assert!(!inline_unicode.is_heap());
+        assert!(inline_unicode.overflow.is_empty());
         assert_eq!(
             concat_segments(&inline_unicode),
             &[8, 0, 0xE9, 0, 0xE9, 0, 0xE9, 0, 0xE9, 0]
@@ -409,7 +396,7 @@ mod tests {
         // Surrogate crossing N boundary keeps the 1 written unit inline
         // (never reading the uninitialized 2nd slot) and spills the emoji.
         let spill_surrogate = Utf16Buf::<2>::encode_str("a😀");
-        assert!(spill_surrogate.is_heap());
+        assert!(!spill_surrogate.overflow.is_empty());
         assert_eq!(
             spill_surrogate.segments(),
             (&[6, 0, b'a', 0][..], &[0x3D, 0xD8, 0x00, 0xDE][..])
@@ -427,7 +414,7 @@ mod tests {
         s.push('😀');
 
         let buf = Utf16Buf::<16>::encode_str(&s);
-        assert!(buf.is_heap());
+        assert!(!buf.overflow.is_empty());
         let (inline, overflow) = buf.segments();
         assert_eq!(inline.len(), 2 + 16 * 2);
         assert_eq!(overflow.len(), (MAX_UTF16_UNITS - 1 - 16) * 2);

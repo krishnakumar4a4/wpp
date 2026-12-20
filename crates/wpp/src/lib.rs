@@ -15,14 +15,15 @@ pub mod etw;
 pub mod field;
 pub mod ifr;
 pub mod provider;
+#[doc(hidden)]
 pub mod utf16;
 
-pub use field::{AsciiStr, SpillStr, StackStr, Utf16Str, WppField, ascii, utf16};
+pub use field::{AsciiStr, SpillStr, StackStr, Utf16Str, WppField};
 pub use ifr::IfrState;
 #[doc(hidden)]
 pub use provider::{Keyword, KeywordInfo, assert_keyword};
 pub use provider::{Level, ProviderState};
-pub use utf16::{DEFAULT_STACK_UTF16_UNITS, MAX_UTF16_UNITS};
+pub use utf16::DEFAULT_STACK_UTF16_UNITS;
 pub use wpp_macros::{WppField, trace, wpp_control_guids};
 
 /// GUID layout matching the Windows GUID structure.

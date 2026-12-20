@@ -52,16 +52,31 @@ impl<'a> BorrowedDescriptor<'a> {
     }
 }
 
+/// Composable `#[repr(C)]` pair of descriptor blocks with zero inter-field
+/// padding.
+#[doc(hidden)]
+#[repr(C)]
+pub struct PairBlock<A, B>(pub A, pub B);
+
+// Sealed so `event_data` can soundly cast `EventData<B>` to a contiguous
+// `&[EVENT_DATA_DESCRIPTOR]` while keeping `WppField` a safe trait for
+// downstream implementors.
+// TODO: Generalize `[BorrowedDescriptor<'_>; 0/1/2]` to `impl<const N: usize>`
+// if custom `WppField` implementations need 3+ segments.
 mod sealed {
     pub trait Block {}
+    impl Block for [super::BorrowedDescriptor<'_>; 0] {}
     impl Block for [super::BorrowedDescriptor<'_>; 1] {}
     impl Block for [super::BorrowedDescriptor<'_>; 2] {}
+    impl<A: Block, B: Block> Block for super::PairBlock<A, B> {}
 }
 
 /// Sealed descriptor block returned by [`crate::WppField::descriptors`].
 pub trait DescriptorBlock: sealed::Block {}
+impl DescriptorBlock for [BorrowedDescriptor<'_>; 0] {}
 impl DescriptorBlock for [BorrowedDescriptor<'_>; 1] {}
 impl DescriptorBlock for [BorrowedDescriptor<'_>; 2] {}
+impl<A: DescriptorBlock, B: DescriptorBlock> DescriptorBlock for PairBlock<A, B> {}
 
 /// # Safety
 /// `T` must be a `repr(C)` aggregate of one decode descriptor followed only by
@@ -70,24 +85,145 @@ impl DescriptorBlock for [BorrowedDescriptor<'_>; 2] {}
 #[doc(hidden)]
 #[inline]
 pub unsafe fn event_data<T>(data: &T) -> &[EVENT_DATA_DESCRIPTOR] {
-    const {
+    // Compile-time layout and segment-count guards:
+    // - 128 matches ETW's `MAX_EVENT_DATA_DESCRIPTORS` (`evntprov.h`),
+    //   including the leading decode-GUID descriptor.
+    // - 32 (`ifr::MAX_SEGMENTS`) matches `ifr::write`'s fixed-arity
+    //   `WppAutoLogTrace` trampolines (not an OS segment limit).
+    let count = const {
         assert!(mem::align_of::<T>() == mem::align_of::<EVENT_DATA_DESCRIPTOR>());
         assert!(mem::size_of::<T>().is_multiple_of(mem::size_of::<EVENT_DATA_DESCRIPTOR>()));
+        let count = mem::size_of::<T>() / mem::size_of::<EVENT_DATA_DESCRIPTOR>();
+        assert!(count <= 128, "ETW events support at most 128 descriptors");
+        #[cfg(feature = "ifr")]
         assert!(
-            mem::size_of::<T>() / mem::size_of::<EVENT_DATA_DESCRIPTOR>() <= 128,
-            "ETW events support at most 128 descriptors"
-        );
-    }
-    let count = mem::size_of::<T>() / mem::size_of::<EVENT_DATA_DESCRIPTOR>();
-    #[cfg(feature = "ifr")]
-    const {
-        assert!(
-            mem::size_of::<T>() / mem::size_of::<EVENT_DATA_DESCRIPTOR>()
-                <= 1 + crate::ifr::MAX_SEGMENTS,
+            count <= 1 + crate::ifr::MAX_SEGMENTS,
             "WPP IFR events support at most 32 payload segments"
         );
-    }
+        count
+    };
     unsafe { slice::from_raw_parts(core::ptr::from_ref(data).cast(), count) }
+}
+
+/// Static per-trace-site metadata passed to [`write_event`].
+#[doc(hidden)]
+pub struct EventMeta {
+    pub decode_guid: GUID,
+    pub level: u8,
+    pub keyword_bitmask: u64,
+    pub etw_state: &'static crate::ProviderState,
+}
+
+/// Recursive heterogeneous list of borrowed [`crate::WppField`] references
+/// allowing [`write_event`] to be shared across call sites with matching field
+/// types.
+#[doc(hidden)]
+pub trait FieldList {
+    type Prepared;
+
+    fn prepare(&self) -> Self::Prepared;
+
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a;
+}
+
+impl FieldList for () {
+    type Prepared = ();
+
+    #[inline]
+    fn prepare(&self) {}
+
+    #[inline]
+    fn descriptors<'a>(&'a self, _: &'a ()) -> impl DescriptorBlock + 'a {
+        [] as [BorrowedDescriptor<'a>; 0]
+    }
+}
+
+impl<H: crate::WppField, T: FieldList> FieldList for (&H, T) {
+    type Prepared = (H::Prepared, T::Prepared);
+
+    #[inline]
+    fn prepare(&self) -> Self::Prepared {
+        (self.0.prepare(), self.1.prepare())
+    }
+
+    #[inline]
+    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
+        PairBlock(
+            self.0.descriptors(&prepared.0),
+            self.1.descriptors(&prepared.1),
+        )
+    }
+}
+
+/// Shared cold write helper invoked by `trace!` when ETW or IFR is enabled.
+///
+/// Outlining preparation and descriptor construction into this `#[cold]`
+/// `#[inline(never)]` function keeps `Prepared` buffers and descriptor arrays
+/// out of caller stack frames while deduplicating codegen across trace sites
+/// with identical field types.
+///
+/// # Safety
+///
+/// When `ifr` is enabled, `auto_ctx` must either be null or point to a live
+/// IFR auto-log context initialized by `start_ifr`.
+#[doc(hidden)]
+#[cold]
+#[inline(never)]
+pub unsafe fn write_event<F: FieldList>(
+    meta: &'static EventMeta,
+    etw_enabled: bool,
+    #[cfg(feature = "ifr")] auto_ctx: *mut core::ffi::c_void,
+    event_id: u16,
+    fields: F,
+) {
+    let prepared = fields.prepare();
+    // Lays out the decode-GUID descriptor directly before `B` with no padding
+    // so `event_data` can view the aggregate as one contiguous descriptor
+    // slice.
+    #[repr(C)]
+    struct EventData<B: DescriptorBlock>(EVENT_DATA_DESCRIPTOR, B);
+    let blocks = EventData(
+        EVENT_DATA_DESCRIPTOR {
+            Ptr: core::ptr::from_ref(&meta.decode_guid) as usize,
+            Size: mem::size_of::<GUID>() as u32,
+            Reserved: EVENT_DATA_DESCRIPTOR_TYPE_RESERVED1,
+        },
+        fields.descriptors(&prepared),
+    );
+    let data = unsafe { event_data(&blocks) };
+    if etw_enabled {
+        let evt_desc = EVENT_DESCRIPTOR {
+            Id: event_id,
+            Version: 0,
+            Channel: 0,
+            Level: meta.level,
+            Opcode: 0,
+            Task: 0,
+            Keyword: meta.keyword_bitmask,
+        };
+        unsafe {
+            write(
+                meta.etw_state.reg_handle(),
+                &evt_desc,
+                data.len() as u32,
+                data.as_ptr(),
+            );
+        }
+    }
+    #[cfg(feature = "ifr")]
+    if !auto_ctx.is_null() {
+        let mut ifr_guid = meta.decode_guid;
+        unsafe {
+            crate::ifr::write(
+                auto_ctx,
+                meta.level,
+                meta.keyword_bitmask as u32,
+                &mut ifr_guid,
+                event_id,
+                &data[1..],
+            );
+        }
+    }
 }
 
 /// `EVENT_DATA_DESCRIPTOR.Type` value marking a descriptor as the per-event
