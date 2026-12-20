@@ -102,7 +102,7 @@ fn generate_for_location(
 
     let (ifr_context, ifr_enabled, ifr_arg) = if cfg!(feature = "ifr") {
         (
-            quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context();),
+            quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context(__WPP_LEVEL_U8);),
             quote!(|| !__wpp_auto_ctx.is_null()),
             quote!(__wpp_auto_ctx,),
         )
@@ -454,7 +454,7 @@ mod tests {
 
         let (ifr_context, ifr_enabled, ifr_arg) = if cfg!(feature = "ifr") {
             (
-                quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context();),
+                quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context(__WPP_LEVEL_U8);),
                 quote!(|| !__wpp_auto_ctx.is_null()),
                 quote!(__wpp_auto_ctx,),
             )
