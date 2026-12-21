@@ -1,0 +1,32 @@
+error: expected keyword
+  --> tests/trybuild/test_cases/fail/trace/invalid_level.rs:20:21
+   |
+20 |     trace!(General, "Missing level {}", 42u32);
+   |                     ^^^^^^^^^^^^^^^^^^
+
+error: expected enum `wpp::Level`
+  --> tests/trybuild/test_cases/fail/trace/invalid_level.rs:21:12
+   |
+21 |     trace!(1, General, "Number instead of level {}", 42u32);
+   |            ^
+
+error[E0435]: attempt to use a non-constant value in a constant
+  --> tests/trybuild/test_cases/fail/trace/invalid_level.rs:23:12
+   |
+23 |     trace!(level, General, "Value instead of level {}", 42u32);
+   |            ^^^^^ this would need to be a `let`
+
+error[E0425]: cannot find value `unknown` in this scope
+  --> tests/trybuild/test_cases/fail/trace/invalid_level.rs:24:12
+   |
+24 |     trace!(unknown, General, "Unknown variable instead of level {}", 42u32);
+   |            ^^^^^^^ not found in this scope
+
+error[E0308]: mismatched types
+  --> tests/trybuild/test_cases/fail/trace/invalid_level.rs:22:12
+   |
+22 |     trace!(General, General, "Keyword instead of level {}", 42u32);
+   |            ^^^^^^^
+   |            |
+   |            expected `Level`, found `Keyword`
+   |            expected because of the type of the constant

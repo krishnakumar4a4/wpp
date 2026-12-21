@@ -64,6 +64,10 @@ fn generate_for_location(
         "Failed to format typev name",
     ))?;
 
+    let param_values = args.iter().map(|arg| {
+        quote_spanned! { arg.span() => ::wpp::IntoWppField::into_wpp_field(#arg) }
+    });
+
     let param_names: Vec<_> = (0..field_count)
         .map(|i| format_ident!("__f{}", i))
         .collect();
@@ -173,7 +177,7 @@ fn generate_for_location(
         );
 
         // TODO: [P2] When ETW/IFR is disabled, we may want to skip the below work
-        #(let #param_names = ::wpp::IntoWppField::into_wpp_field(#args);)*
+        #(let #param_names = #param_values;)*
 
         let __wpp_event_id = {
             let __wpp_phantom_data = ::core::marker::PhantomData;
@@ -281,7 +285,7 @@ fn generate_for_location(
 
 fn parse_macro_args(input: ParseStream) -> Result<(Path, Path, LitStr, Vec<Expr>)> {
     let level: Path = parse_macro_arg(input, "expected enum `wpp::Level`")?;
-    let keyword: Path = parse_macro_arg(input, "expected WPP keyword")?;
+    let keyword: Path = parse_macro_arg(input, "expected keyword")?;
 
     let fmt_string: LitStr = input.parse()?;
 
@@ -577,7 +581,7 @@ mod tests {
             .err()
             .unwrap();
 
-        assert!(error.to_string().contains("expected WPP keyword"));
+        assert!(error.to_string().contains("expected keyword"));
     }
 
     #[test]

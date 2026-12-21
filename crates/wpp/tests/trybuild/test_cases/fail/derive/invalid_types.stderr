@@ -1,0 +1,47 @@
+error: WppField can only be derived for enums
+  --> tests/trybuild/test_cases/fail/derive/invalid_types.rs:12:8
+   |
+12 | struct Struct(u8);
+   |        ^^^^^^
+
+error: WppField can only be derived for enums
+  --> tests/trybuild/test_cases/fail/derive/invalid_types.rs:15:7
+   |
+15 | union Union {
+   |       ^^^^^
+
+error: WppField only supports fieldless enum variants
+  --> tests/trybuild/test_cases/fail/derive/invalid_types.rs:23:9
+   |
+23 |     Data(u8),
+   |         ^^^^
+
+error: WppField does not support generic enums
+  --> tests/trybuild/test_cases/fail/derive/invalid_types.rs:28:13
+   |
+28 | enum Generic<const N: usize> {
+   |             ^^^^^^^^^^^^^^^^
+
+error: WppField cannot be derived for an empty enum
+  --> tests/trybuild/test_cases/fail/derive/invalid_types.rs:33:6
+   |
+33 | enum Empty {}
+   |      ^^^^^
+
+error: WppField requires #[repr(u8)], #[repr(u16)], or #[repr(u32)]
+  --> tests/trybuild/test_cases/fail/derive/invalid_types.rs:38:6
+   |
+38 | enum Missing {
+   |      ^^^^^^^
+
+error: WppField requires #[repr(u8)], #[repr(u16)], or #[repr(u32)]
+  --> tests/trybuild/test_cases/fail/derive/invalid_types.rs:45:6
+   |
+45 | enum Signed {
+   |      ^^^^^^
+
+error: WppField enum discriminants must be non-negative integer literals
+  --> tests/trybuild/test_cases/fail/derive/invalid_types.rs:53:13
+   |
+53 |     Value = 1 << 2,
+   |             ^^^^^^

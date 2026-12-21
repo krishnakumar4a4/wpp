@@ -1,0 +1,39 @@
+error[E0425]: cannot find value `unknown` in this scope
+  --> tests/trybuild/test_cases/fail/trace/invalid_args.rs:41:9
+   |
+41 |         unknown
+   |         ^^^^^^^ not found in this scope
+
+error[E0277]: `Option<u32>` does not support tracing
+  --> tests/trybuild/test_cases/fail/trace/invalid_args.rs:28:9
+   |
+28 |         Some(42u32)
+   |         ^^^^^^^^^^^ unsupported value
+   |
+   = help: the trait `WppField` is not implemented for `Option<u32>`
+   = note: types must implement `WppField` in order to support tracing
+   = note: required for `Option<u32>` to implement `IntoWppField`
+
+error[E0277]: `Option<u32>` does not support tracing
+  --> tests/trybuild/test_cases/fail/trace/invalid_args.rs:34:76
+   |
+34 |     trace!(Level::Info, General, " Multiple unsupported args: {}, {}, {}", Some(42u32), &str_val, my_val);
+   |                                                                            ^^^^^^^^^^^ unsupported value
+   |
+   = help: the trait `WppField` is not implemented for `Option<u32>`
+   = note: types must implement `WppField` in order to support tracing
+   = note: required for `Option<u32>` to implement `IntoWppField`
+
+error[E0277]: `MyType` does not support tracing
+  --> tests/trybuild/test_cases/fail/trace/invalid_args.rs:34:99
+   |
+34 |     trace!(Level::Info, General, " Multiple unsupported args: {}, {}, {}", Some(42u32), &str_val, my_val);
+   |                                                                                                   ^^^^^^ unsupported value
+   |
+help: the trait `WppField` is not implemented for `MyType`
+  --> tests/trybuild/test_cases/fail/trace/invalid_args.rs:15:1
+   |
+15 | struct MyType(i32);
+   | ^^^^^^^^^^^^^
+   = note: types must implement `WppField` in order to support tracing
+   = note: required for `MyType` to implement `IntoWppField`

@@ -161,16 +161,29 @@ fn derived_long_enum_preserves_discriminants() {
 
 #[test]
 fn strings_keep_their_null_terminated_encoding() {
-    assert_eq!(WppField::as_bytes(&"hello".into_wpp_field()), b"hello\0");
+    let hello_str = "hello";
+    assert_eq!(WppField::as_bytes(&hello_str.into_wpp_field()), b"hello\0");
+
+    let hello_string = String::from("hello");
     assert_eq!(
-        WppField::as_bytes(&String::from("hello").into_wpp_field()),
+        WppField::as_bytes(&(&hello_string).into_wpp_field()),
+        b"hello\0"
+    );
+    assert_eq!(
+        WppField::as_bytes(&hello_string.into_wpp_field()),
+        b"hello\0"
+    );
+
+    let string_cstring = CString::new("hello").unwrap();
+    assert_eq!(
+        WppField::as_bytes(&(&string_cstring).into_wpp_field()),
+        b"hello\0"
+    );
+    assert_eq!(
+        WppField::as_bytes(&string_cstring.into_wpp_field()),
         b"hello\0"
     );
     assert_eq!(WppField::as_bytes(&c"hello".into_wpp_field()), b"hello\0");
-
-    let string = CString::new("hello").unwrap();
-    assert_eq!(WppField::as_bytes(&(&string).into_wpp_field()), b"hello\0");
-    assert_eq!(WppField::as_bytes(&string.into_wpp_field()), b"hello\0");
 }
 
 #[test]

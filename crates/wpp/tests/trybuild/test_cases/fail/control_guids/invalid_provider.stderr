@@ -1,0 +1,49 @@
+error: unexpected end of input, expected at least one provider
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_provider.rs:10:1
+   |
+10 | wpp_control_guids!();
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `wpp_control_guids` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: expected identifier
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_provider.rs:13:20
+   |
+13 | wpp_control_guids!("319e6474-c35d-4178-b3c6-978989bbce3f" { General });
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: expected identifier
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_provider.rs:16:20
+   |
+16 | wpp_control_guids!(123Provider "319e6474-c35d-4178-b3c6-978989bbce3f" { General });
+   |                    ^^^^^^^^^^^
+
+error: expected identifier
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_provider.rs:17:20
+   |
+17 | wpp_control_guids!("ProviderA" "319e6474-c35d-4178-b3c6-978989bbce3f" { General });
+   |                    ^^^^^^^^^^^
+
+error: expected a quoted GUID, e.g. "84bdb2e9-829e-41b3-b891-02f454bc2bd7"
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_provider.rs:18:28
+   |
+18 | wpp_control_guids!(Provider-A "319e6474-c35d-4178-b3c6-978989bbce3f" { General });
+   |                            ^
+
+error: provider name is reserved for WPP lifecycle support
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_provider.rs:21:20
+   |
+21 | wpp_control_guids!(__wpp_ifr "9bb6bef5-9ede-4f27-9d2e-bec73d61feac" { General });
+   |                    ^^^^^^^^^
+
+error: provider name is reserved for WPP lifecycle support
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_provider.rs:22:20
+   |
+22 | wpp_control_guids!(wpp_tracing "319e6474-c35d-4178-b3c6-978989bbce3f" { General });
+   |                    ^^^^^^^^^^^
+
+error: duplicate provider name
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_provider.rs:27:5
+   |
+27 |     ProviderA "f8da4b3b-899c-4607-87be-f579baadecbc" { Data }
+   |     ^^^^^^^^^
