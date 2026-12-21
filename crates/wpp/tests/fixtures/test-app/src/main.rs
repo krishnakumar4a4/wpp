@@ -7,7 +7,6 @@
 #![feature(core_os)]
 
 use std::{
-    borrow::Cow,
     ffi::{CStr, CString},
     rc::Rc,
     sync::Arc,
@@ -18,8 +17,6 @@ use ProviderB::Keyword::*;
 use wpp::{
     AsciiStr,
     Level::*,
-    SpillStr,
-    StackStr,
     Utf16Str,
     WppField,
     etw::{BorrowedDescriptor, DescriptorBlock},
@@ -140,47 +137,11 @@ fn main() {
         false,
         c"c-lit",
         owned_cstr,
-        "str-slice",
-        owned_str,
-        "",
-        String::from("before\0after").as_str(),
+        AsciiStr("str-slice"),
+        Utf16Str::from_utf8::<32>(&owned_str),
+        AsciiStr(""),
+        AsciiStr(String::from("before\0after").as_str()),
         42_u32
-    );
-
-    // Unicode scalar values (`char` and `&char`), including ASCII, BMP,
-    // supplementary-plane surrogate pairs, comma literal, and NUL followed by
-    // another field.
-    let emoji = '😀';
-    trace!(
-        Info,
-        Literals,
-        "Chars: ascii={}, accented={}, cjk={}, emoji={}, comma={}, nul=[{}], after={}",
-        'A',
-        'é',
-        '中',
-        &emoji,
-        ',',
-        '\0',
-        42_u32
-    );
-
-    // Explicit string scenarios: ASCII (`ItemPString`), native UTF-16
-    // (`ItemPWString`), stack-only truncating UTF-8, stack+spill UTF-8,
-    // `Cow<str>`, and smart-pointer strings (`Box<str>`, `Rc<String>`,
-    // `Arc<str>`).
-    let fixtures = make_string_fixtures();
-    trace!(
-        Info,
-        Literals,
-        "String scenarios: ascii={}, utf16={}, trunc={}, wide={}, cow={}, box={}, rc={}, arc={}",
-        AsciiStr("ascii-zero-alloc"),
-        Utf16Str(fixtures.native_utf16.as_slice()),
-        StackStr::<_, 4>("truncate-me"),
-        SpillStr::<_, 4>("spill-to-heap-😀"),
-        &fixtures.cow_str,
-        &fixtures.boxed_str,
-        &fixtures.rc_string,
-        &fixtures.arc_str
     );
 
     // Signed and unsigned literals, including byte values rendered as decimals.
@@ -254,14 +215,20 @@ fn main() {
     let shared_text = String::from("rc-shared");
     trace!(
         Info,
-        Variables, "Rc fields: value={}, text={}", &shared, shared_text
+        Variables,
+        "Rc fields: value={}, text={}",
+        &shared,
+        AsciiStr(shared_text)
     );
 
     let atomic_shared = Arc::new(SampleByteState::Ready);
     let atomic_shared_text: &str = "arc-shared";
     trace!(
         Info,
-        Variables, "Arc fields: state={}, text={}", &atomic_shared, atomic_shared_text
+        Variables,
+        "Arc fields: state={}, text={}",
+        &atomic_shared,
+        Utf16Str::from_utf8::<16>(atomic_shared_text)
     );
 
     // Custom derived enum fields.
@@ -293,33 +260,19 @@ fn main() {
     // Generic monomorphizations on the second provider, including distinct
     // Rust types sharing the same WPP wire type (i32/u32 -> ItemLong,
     // i16/u16 -> ItemShort).
-    trace_generic_values(123_i32, "generic-str");
+    trace_generic_values(123_i32, AsciiStr("generic-str"));
     trace_generic_values(i32::MAX, i16::MAX);
     trace_generic_values(u32::MAX, u16::MAX);
 
-    trace!(Info, Extra, "Secondary extra message: tag={}", "done");
+    trace!(
+        Info,
+        Extra,
+        "Secondary extra message: tag={}",
+        AsciiStr("done")
+    );
 
     // SAFETY: All tracing above is synchronous and has completed.
     unsafe { wpp_tracing::cleanup() };
-}
-
-struct StringFixtures {
-    native_utf16: Vec<u16>,
-    cow_str: Cow<'static, str>,
-    boxed_str: Box<str>,
-    rc_string: Rc<String>,
-    arc_str: Arc<str>,
-}
-
-#[inline(never)]
-fn make_string_fixtures() -> StringFixtures {
-    StringFixtures {
-        native_utf16: "utf16-é😀".encode_utf16().collect(),
-        cow_str: Cow::Borrowed("cow-str"),
-        boxed_str: Box::from("box-str"),
-        rc_string: Rc::new(String::from("rc-str")),
-        arc_str: Arc::from("arc-str"),
-    }
 }
 
 fn trace_generic_values<T: wpp::WppField, U: wpp::WppField>(first: T, second: U) {

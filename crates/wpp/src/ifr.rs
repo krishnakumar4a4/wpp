@@ -5,7 +5,7 @@
 use core::{
     mem,
     ptr,
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering},
+    sync::atomic::{AtomicPtr, AtomicU8, Ordering},
 };
 
 // -- IFR lifecycle states ----------------------------------------------------
@@ -18,13 +18,11 @@ pub const INITIALIZED: u8 = 2;
 
 /// Runtime state for IFR (In-Flight Recorder).
 ///
-/// Holds the auto-log context pointer and verbosity flag set by `start_ifr`
-/// and used by `WppAutoLogTrace` to record trace events into the IFR circular
-/// buffer.
+/// Holds the auto-log context pointer set by `start_ifr` and used by
+/// `WppAutoLogTrace` to record trace events into the IFR circular buffer.
 #[doc(hidden)]
 pub struct IfrState {
     pub auto_log_context: AtomicPtr<core::ffi::c_void>,
-    pub verbose_enabled: AtomicBool,
     pub init_state: AtomicU8,
 }
 
@@ -32,25 +30,14 @@ impl IfrState {
     pub const fn new() -> Self {
         Self {
             auto_log_context: AtomicPtr::new(ptr::null_mut()),
-            verbose_enabled: AtomicBool::new(false),
             init_state: AtomicU8::new(UNINITIALIZED),
         }
     }
 
-    /// Returns the IFR auto-log context pointer if IFR is active and accepts
-    /// traces at `level` (`level < Level::Verbose || AutoLogVerboseEnabled`),
-    /// or null otherwise.
+    /// Returns the IFR auto-log context pointer.
     #[inline]
-    pub fn auto_log_context(&self, level: u8) -> *mut core::ffi::c_void {
-        let ctx = self.auto_log_context.load(Ordering::Acquire);
-        if ctx.is_null() {
-            return ptr::null_mut();
-        }
-        if level < crate::Level::Verbose.as_u8() || self.verbose_enabled.load(Ordering::Relaxed) {
-            ctx
-        } else {
-            ptr::null_mut()
-        }
+    pub fn auto_log_context(&self) -> *mut core::ffi::c_void {
+        self.auto_log_context.load(Ordering::Relaxed)
     }
 }
 
@@ -198,7 +185,7 @@ unsafe extern "C" {
         AutoLogContext: *mut core::ffi::c_void,
         MessageLevel: u8,
         MessageFlags: u32,
-        MessageGuid: *mut core::ffi::c_void,
+        MessageGuid: *const core::ffi::c_void,
         MessageNumber: u16,
         ...
     ) -> i32;
@@ -229,11 +216,17 @@ mod dispatch {
         ($($name:ident: $n:literal),+) => {
             pub(crate) const MAX_SEGMENTS: usize = [$($n),+].len() - 1;
 
+            /// Dispatches an IFR trace write to the fixed-arity
+            /// `WppAutoLogTrace` helper matching `segments.len()`.
+            ///
             /// # Safety
-            /// `context` must be a live recorder and all segments readable during the call.
+            ///
+            /// `context` must be a live recorder, all segments must remain
+            /// readable during the call, and `segments.len()` must not exceed
+            /// `MAX_SEGMENTS` (enforced at compile time by `etw::event_data`).
             #[doc(hidden)]
             #[inline]
-            pub unsafe fn write(context: *mut c_void, level: u8, flags: u32, guid: &mut GUID,
+            pub unsafe fn write(context: *mut c_void, level: u8, flags: u32, guid: &GUID,
                 id: u16, segments: &[EVENT_DATA_DESCRIPTOR]) -> i32 {
                 match segments.len() {
                     $($n => unsafe { $name(context, level, flags, guid, id,
@@ -245,9 +238,9 @@ mod dispatch {
         };
         (@impl [$($i:literal),*]; $name:ident: $n:literal $(, $next:ident: $rest:literal)*) => {
             #[inline(never)]
-            unsafe fn $name(context: *mut c_void, level: u8, flags: u32, guid: &mut GUID,
+            unsafe fn $name(context: *mut c_void, level: u8, flags: u32, guid: &GUID,
                 id: u16, _args: &[EVENT_DATA_DESCRIPTOR; $n]) -> i32 {
-                unsafe { WppAutoLogTrace(context, level, flags, ptr::from_mut(guid).cast(), id,
+                unsafe { WppAutoLogTrace(context, level, flags, ptr::from_ref(guid).cast(), id,
                     $(_args[$i].Ptr as *const c_void, _args[$i].Size as usize,)*
                     ptr::null::<c_void>()) }
             }
@@ -307,13 +300,8 @@ pub unsafe fn start_ifr(
         WppAutoLogStart(control_blocks, driver_obj, reg_path);
     }
 
-    // Store verbosity before publishing `auto_log_context` with Release so
-    // callers reading `auto_log_context` with Acquire observe it.
-    let (ctx, verbose) = unsafe {
-        let ctrl = &*(*control_blocks).Control;
-        (ctrl.AutoLogContext, ctrl.AutoLogVerboseEnabled != 0)
-    };
-    ifr_state.verbose_enabled.store(verbose, Ordering::Relaxed);
+    // Store auto-log context from the primary control block into IfrState
+    let ctx = unsafe { (*(*control_blocks).Control).AutoLogContext };
     ifr_state.auto_log_context.store(ctx, Ordering::Release);
 }
 
@@ -334,7 +322,6 @@ pub unsafe fn stop_ifr(ifr_state: &IfrState, global_control: *mut *mut WPP_PROJE
     ifr_state
         .auto_log_context
         .store(ptr::null_mut(), Ordering::Release);
-    ifr_state.verbose_enabled.store(false, Ordering::Relaxed);
     unsafe {
         let cb = *global_control;
         if !cb.is_null() {
@@ -353,39 +340,5 @@ pub unsafe fn stop_ifr(ifr_state: &IfrState, global_control: *mut *mut WPP_PROJE
                 WPP_DRIVER_OBJ = ptr::null_mut();
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use core::sync::atomic::Ordering;
-
-    use super::IfrState;
-    use crate::Level;
-
-    #[test]
-    fn auto_log_context_filters_verbose_unless_enabled() {
-        let state = IfrState::new();
-        for level in [
-            Level::Critical,
-            Level::Error,
-            Level::Warning,
-            Level::Info,
-            Level::Verbose,
-        ] {
-            assert!(state.auto_log_context(level.as_u8()).is_null());
-        }
-
-        let mut dummy = 0u8;
-        let ctx = (&raw mut dummy).cast();
-        state.auto_log_context.store(ctx, Ordering::Release);
-
-        for level in [Level::Critical, Level::Error, Level::Warning, Level::Info] {
-            assert_eq!(state.auto_log_context(level.as_u8()), ctx);
-        }
-        assert!(state.auto_log_context(Level::Verbose.as_u8()).is_null());
-
-        state.verbose_enabled.store(true, Ordering::Relaxed);
-        assert_eq!(state.auto_log_context(Level::Verbose.as_u8()), ctx);
     }
 }

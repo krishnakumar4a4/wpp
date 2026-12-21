@@ -1,14 +1,13 @@
 // Copyright (c) Microsoft Corporation
 // License: MIT OR Apache-2.0
 
-//! Trait implemented by types that can be serialized into ETW event data.
+//! Trait implemented by types that can be serialized into ETW/IFR event data.
 
 use alloc::{
     borrow::{Cow, ToOwned},
     boxed::Box,
     ffi::CString,
     rc::Rc,
-    string::String,
     sync::Arc,
 };
 use core::ffi::CStr;
@@ -16,7 +15,7 @@ use core::ffi::CStr;
 use crate::{
     GUID,
     etw::{BorrowedDescriptor, DescriptorBlock},
-    utf16::{DEFAULT_STACK_UTF16_UNITS, PrefixedUtf16, Utf16Buf, clamped_utf16_unit_len},
+    utf16::{MAX_UTF16_UNITS, PrefixedUtf16, clamped_utf16_unit_len},
 };
 
 /// A field that can be serialized into WPP ETW/IFR event data.
@@ -28,10 +27,27 @@ use crate::{
 /// tracing is enabled, so disabled trace sites pay zero encoding or allocation
 /// cost.
 ///
+/// # Built-in character and string types
+///
+/// * `char`: Lazily UTF-16LE encoded scalar value (`ItemPWString`).
+/// * [`CStr`] / [`CString`]: NUL-terminated ANSI strings (`ItemString`).
+/// * [`AsciiStr`]: Zero-copy single-byte counted strings (`ItemPString`, up to
+///   `65_535` bytes).
+/// * [`Utf16Str`]: Zero-copy native UTF-16LE slices (`ItemPWString`, up to
+///   `32_767` code units).
+/// * [`StackUtf16Str`] (via [`Utf16Str::from_utf8`]): Lazily UTF-8-to-UTF-16LE
+///   encoded strings in an explicit `N`-unit stack buffer (`ItemPWString`).
+///
+/// Plain `str` and `String` intentionally do not implement `WppField` directly
+/// so callers explicitly choose between zero-copy [`AsciiStr`] and a
+/// fixed-capacity [`Utf16Str::from_utf8`] buffer instead of relying on an
+/// implicit truncation limit.
+///
 /// The payload and its framing must match [`Self::TYPE_NAME`] and
-/// [`Self::FORMAT_SPEC`]. Any implementation reading raw memory must uphold
-/// Rust's slice validity requirements, including never exposing uninitialized
-/// padding.
+/// [`Self::FORMAT_SPEC`]. [`DescriptorBlock`] is sealed to fixed-size
+/// descriptor arrays (custom fields return one or two descriptors). Any
+/// implementation reading raw memory must uphold Rust's slice validity
+/// requirements, including never exposing uninitialized padding.
 pub trait WppField {
     /// The WPP reader type used to decode this field from the event payload.
     const TYPE_NAME: &'static str;
@@ -51,13 +67,6 @@ pub trait WppField {
     /// `prepared`.
     fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a;
 }
-
-// Primitives, derived enums, `f32`, and `Utf16Str` serialize native-endian
-// bytes directly, while WPP/ETW decoders expect little-endian payloads.
-const _: () = assert!(
-    cfg!(target_endian = "little"),
-    "WPP serialization requires a little-endian target"
-);
 
 macro_rules! impl_wpp_field_deref {
     ($($ty:ty $(: $bound:path)?),* $(,)?) => {
@@ -138,6 +147,8 @@ impl_wpp_field! {
     isize => ("ItemLongLong", "!I64d!"),
 }
 
+// f32 values are widened to f64 because WPP has no equivalent 32-bit
+// floating-point type.
 impl WppField for f32 {
     type Prepared = [u8; 8];
 
@@ -202,52 +213,17 @@ impl WppField for CString {
     }
 }
 
-#[cfg(not(feature = "kernel_mode"))]
-type DefaultStrBuf = Utf16Buf<DEFAULT_STACK_UTF16_UNITS>;
-#[cfg(feature = "kernel_mode")]
-type DefaultStrBuf = PrefixedUtf16<DEFAULT_STACK_UTF16_UNITS>;
-
-impl WppField for str {
-    type Prepared = DefaultStrBuf;
-
-    const FORMAT_SPEC: &'static str = "!s!";
-    const TYPE_NAME: &'static str = "ItemPWString";
-
-    #[inline]
-    fn prepare(&self) -> Self::Prepared {
-        DefaultStrBuf::encode_str(self)
-    }
-
-    #[inline]
-    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        prepared.descriptors()
-    }
-}
-
-impl WppField for String {
-    type Prepared = <str as WppField>::Prepared;
-
-    const FORMAT_SPEC: &'static str = <str as WppField>::FORMAT_SPEC;
-    const TYPE_NAME: &'static str = <str as WppField>::TYPE_NAME;
-
-    #[inline]
-    fn prepare(&self) -> Self::Prepared {
-        self.as_str().prepare()
-    }
-
-    #[inline]
-    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        self.as_str().descriptors(prepared)
-    }
-}
-
 /// Zero-copy, zero-allocation single-byte counted string wrapper serialized as
 /// WPP `ItemPString` (`!s!`).
 ///
-/// Ideal for ASCII strings (or raw UTF-8 when decoding with `tracefmt -cp
-/// utf8`). Emits two descriptors (`[u16_le_len, raw_bytes]`) with no heap
-/// allocation or payload copy, truncating inputs over `65_535` bytes at the
-/// last UTF-8 character boundary that fits.
+/// Accepts any `S: AsRef<str>` (such as `&str`, `String`, `Cow<str>`, or
+/// `Box<str>`) and emits two descriptors (`[u16_le_len, raw_bytes]`). Intended
+/// for ASCII strings: WPP decoders interpret `ItemPString` using the host's
+/// active ANSI code page (`CP_ACP`), so non-ASCII UTF-8 bytes may decode as
+/// replacement characters or mojibake. Inputs over `65_535` bytes are
+/// truncated at the last UTF-8 character boundary that fits. Embedded NUL bytes
+/// remain in the wire payload, though decoders stop displaying at the first
+/// NUL.
 #[derive(Clone, Copy)]
 pub struct AsciiStr<S>(pub S);
 
@@ -280,17 +256,71 @@ impl<S: AsRef<str>> WppField for AsciiStr<S> {
     }
 }
 
-/// Zero-copy, zero-allocation native UTF-16 string wrapper serialized as WPP
+/// Zero-copy native UTF-16LE counted string wrapper serialized as WPP
 /// `ItemPWString` (`!s!`).
 ///
-/// Accepts any `AsRef<[u16]>` (such as `&[u16]`, `Vec<u16>`, `Box<[u16]>`, or a
-/// slice borrowed from a Windows `UNICODE_STRING`), emitting two descriptors
+/// Use [`Utf16Str::new`] to borrow a native `&[u16]` slice (such as a Windows
+/// `UNICODE_STRING` buffer) with zero copying, emitting two descriptors
 /// (`[u16_le_byte_len, utf16_le_bytes]`). Inputs exceeding `32_767` code units
-/// (`65_534` bytes) are truncated without splitting a surrogate pair.
+/// (`65_534` bytes) are truncated without splitting a surrogate pair. Embedded
+/// NULs (`0x0000`) remain in the wire payload, though decoders stop displaying
+/// at the first NUL.
+///
+/// To lazily encode a UTF-8 `&str` into an explicit `N`-unit stack buffer, use
+/// [`Utf16Str::from_utf8`].
+///
+/// # Example
+///
+/// ```ignore
+/// trace!(Info, General, "path={}", Utf16Str::new(wide_slice));
+/// trace!(Info, General, "msg={}", Utf16Str::from_utf8::<64>(utf8_str));
+/// ```
 #[derive(Clone, Copy)]
-pub struct Utf16Str<S>(pub S);
+pub struct Utf16Str<'a>(&'a [u16]);
 
-impl<S: AsRef<[u16]>> WppField for Utf16Str<S> {
+impl<'a> Utf16Str<'a> {
+    /// Wraps a native UTF-16 slice for zero-copy `ItemPWString` serialization.
+    ///
+    /// Inputs longer than `32_767` code units (`65_534` bytes) are truncated
+    /// without splitting a surrogate pair.
+    #[inline]
+    pub const fn new(units: &'a [u16]) -> Self {
+        Self(units)
+    }
+
+    /// Returns a lazy UTF-8-to-UTF-16LE wrapper backed by an `N`-unit stack
+    /// buffer.
+    ///
+    /// Encoding runs inside [`WppField::prepare`] only when tracing is enabled,
+    /// allocating `2 + 2 * N` bytes on the outlined write stack frame (keep `N`
+    /// modest on kernel-mode threads). Inputs longer than `N` UTF-16 code units
+    /// are truncated without splitting a surrogate pair, and `N` must be in
+    /// `1..=32_767` (enforced at compile time). Embedded NULs remain in the
+    /// wire payload, though decoders stop displaying at the first NUL.
+    ///
+    /// Emits a single contiguous descriptor (`[u16_le_byte_len,
+    /// utf16_le_bytes]`).
+    #[inline]
+    pub const fn from_utf8<const N: usize>(value: &'a str) -> StackUtf16Str<'a, N> {
+        // Reject explicit `Utf16Str::from_utf8::<0>(...)`, which would
+        // otherwise compile and silently truncate every input to an empty
+        // string, and fail early at construction if `N` exceeds ItemPWString's
+        // limit.
+        const {
+            assert!(
+                N > 0,
+                "Utf16Str::from_utf8 requires a non-zero stack capacity `N`"
+            );
+            assert!(
+                N <= MAX_UTF16_UNITS,
+                "Utf16Str::from_utf8 capacity `N` exceeds ItemPWString 32,767 code-unit limit"
+            );
+        }
+        StackUtf16Str(value)
+    }
+}
+
+impl WppField for Utf16Str<'_> {
     type Prepared = [u8; 2];
 
     const FORMAT_SPEC: &'static str = "!s!";
@@ -298,17 +328,14 @@ impl<S: AsRef<[u16]>> WppField for Utf16Str<S> {
 
     #[inline]
     fn prepare(&self) -> Self::Prepared {
-        let units = clamped_utf16_unit_len(self.0.as_ref());
-        ((units * 2) as u16).to_le_bytes()
+        ((clamped_utf16_unit_len(self.0) * 2) as u16).to_le_bytes()
     }
 
     #[inline]
     fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
         let byte_len = usize::from(u16::from_le_bytes(*prepared));
-        let slice = self.0.as_ref();
-        // SAFETY: Target is verified little-endian, `&[u16]` has no padding,
-        // and `byte_len <= slice.len() * 2`.
-        let bytes = unsafe { core::slice::from_raw_parts(slice.as_ptr().cast::<u8>(), byte_len) };
+        // SAFETY: `&[u16]` has no padding and `byte_len <= self.0.len() * 2`.
+        let bytes = unsafe { core::slice::from_raw_parts(self.0.as_ptr().cast::<u8>(), byte_len) };
         [
             BorrowedDescriptor::new(prepared),
             BorrowedDescriptor::new(bytes),
@@ -316,25 +343,18 @@ impl<S: AsRef<[u16]>> WppField for Utf16Str<S> {
     }
 }
 
-/// Fixed-capacity stack-only UTF-8 -> UTF-16LE string wrapper serialized as a
-/// single-descriptor WPP `ItemPWString` (`!s!`).
+/// Lazy UTF-8-to-UTF-16LE counted string wrapper backed by an explicit
+/// `N`-unit stack buffer, serialized as a single-descriptor WPP `ItemPWString`
+/// (`!s!`).
 ///
-/// Never allocates on the heap (safe at any kernel IRQL, including
-/// `>= DISPATCH_LEVEL`). Encodes up to `N` UTF-16 code units on the stack and
-/// truncates the remainder without splitting a surrogate pair.
+/// Constructed via [`Utf16Str::from_utf8`]. Encoding runs inside
+/// [`WppField::prepare`] only when tracing is enabled, using `2 + 2 * N` stack
+/// bytes (keep `N` modest in kernel mode), with `N` in `1..=32_767` enforced at
+/// compile time.
 #[derive(Clone, Copy)]
-pub struct StackStr<S, const N: usize = DEFAULT_STACK_UTF16_UNITS>(pub S);
+pub struct StackUtf16Str<'a, const N: usize>(&'a str);
 
-impl<S> StackStr<S> {
-    /// Wraps `value` using the default inline stack budget
-    /// ([`DEFAULT_STACK_UTF16_UNITS`]).
-    #[inline]
-    pub const fn new(value: S) -> Self {
-        Self(value)
-    }
-}
-
-impl<S: AsRef<str>, const N: usize> WppField for StackStr<S, N> {
+impl<const N: usize> WppField for StackUtf16Str<'_, N> {
     type Prepared = PrefixedUtf16<N>;
 
     const FORMAT_SPEC: &'static str = "!s!";
@@ -342,44 +362,7 @@ impl<S: AsRef<str>, const N: usize> WppField for StackStr<S, N> {
 
     #[inline]
     fn prepare(&self) -> Self::Prepared {
-        PrefixedUtf16::encode_str(self.0.as_ref())
-    }
-
-    #[inline]
-    fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
-        prepared.descriptors()
-    }
-}
-
-/// Stack-first UTF-8 -> UTF-16LE string wrapper with fallible heap spill,
-/// serialized as a two-descriptor WPP `ItemPWString` (`!s!`).
-///
-/// Up to `N` leading UTF-16 code units are stored inline on the stack (zero
-/// heap allocation when the string fits). Longer strings spill only the
-/// remaining overflow units (up to `32_767` units total) to a `Vec<u16>` via
-/// `try_reserve_exact`; if allocation fails, the already-encoded inline stack
-/// prefix is emitted instead of panicking.
-#[derive(Clone, Copy)]
-pub struct SpillStr<S, const N: usize = DEFAULT_STACK_UTF16_UNITS>(pub S);
-
-impl<S> SpillStr<S> {
-    /// Wraps `value` using the default inline stack budget
-    /// ([`DEFAULT_STACK_UTF16_UNITS`]).
-    #[inline]
-    pub const fn new(value: S) -> Self {
-        Self(value)
-    }
-}
-
-impl<S: AsRef<str>, const N: usize> WppField for SpillStr<S, N> {
-    type Prepared = Utf16Buf<N>;
-
-    const FORMAT_SPEC: &'static str = "!s!";
-    const TYPE_NAME: &'static str = "ItemPWString";
-
-    #[inline]
-    fn prepare(&self) -> Self::Prepared {
-        Utf16Buf::encode_str(self.0.as_ref())
+        PrefixedUtf16::encode_str(self.0)
     }
 
     #[inline]
@@ -660,28 +643,6 @@ mod tests {
         assert_eq!(<f32 as WppField>::FORMAT_SPEC, "!s!");
         assert_eq!(3.25_f32.prepare(), 3.25_f64.to_ne_bytes());
         assert_eq!(WppField::prepare(&&3.25_f32), 3.25_f64.to_ne_bytes());
-    }
-
-    #[test]
-    fn chars_use_counted_utf16_wpp_format() {
-        assert_eq!(<char as WppField>::TYPE_NAME, "ItemPWString");
-        assert_eq!(<char as WppField>::FORMAT_SPEC, "!s!");
-
-        let ascii = 'A'.prepare();
-        assert_eq!(ascii.as_bytes(), &[0x02, 0x00, 0x41, 0x00]);
-        assert_eq!(WppField::prepare(&&'A').as_bytes(), ascii.as_bytes());
-
-        assert_eq!('中'.prepare().as_bytes(), &[0x02, 0x00, 0x2D, 0x4E]);
-        assert_eq!('\u{FFFF}'.prepare().as_bytes(), &[0x02, 0x00, 0xFF, 0xFF]);
-        assert_eq!('\0'.prepare().as_bytes(), &[0x02, 0x00, 0x00, 0x00]);
-
-        let emoji = '😀'.prepare();
-        assert_eq!(emoji.as_bytes(), &[0x04, 0x00, 0x3D, 0xD8, 0x00, 0xDE]);
-        assert_eq!(WppField::prepare(&&'😀').as_bytes(), emoji.as_bytes());
-        assert_eq!(
-            '\u{10FFFF}'.prepare().as_bytes(),
-            &[0x04, 0x00, 0xFF, 0xDB, 0xFF, 0xDF]
-        );
     }
 
     #[test]

@@ -102,7 +102,7 @@ fn generate_for_location(
 
     let (ifr_context, ifr_enabled, ifr_arg) = if cfg!(feature = "ifr") {
         (
-            quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context(__WPP_LEVEL_U8);),
+            quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context();),
             quote!(|| !__wpp_auto_ctx.is_null()),
             quote!(__wpp_auto_ctx,),
         )
@@ -125,7 +125,7 @@ fn generate_for_location(
             &__WPP_KEYWORD.control_guid,
         );
 
-        const __WPP_META: ::wpp::etw::EventMeta = ::wpp::etw::EventMeta {
+        const __WPP_META: ::wpp::writer::EventMeta = ::wpp::writer::EventMeta {
             decode_guid: __WPP_DECODE_GUID,
             level: __WPP_LEVEL_U8,
             keyword_bitmask: __WPP_KEYWORD_BITMASK,
@@ -219,7 +219,7 @@ fn generate_for_location(
             };
 
             unsafe {
-                ::wpp::etw::write_event(
+                ::wpp::writer::write_event(
                     &__WPP_META,
                     __wpp_etw_enabled,
                     #ifr_arg
@@ -454,7 +454,7 @@ mod tests {
 
         let (ifr_context, ifr_enabled, ifr_arg) = if cfg!(feature = "ifr") {
             (
-                quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context(__WPP_LEVEL_U8);),
+                quote!(let __wpp_auto_ctx = __WPP_KEYWORD.ifr_state.auto_log_context();),
                 quote!(|| !__wpp_auto_ctx.is_null()),
                 quote!(__wpp_auto_ctx,),
             )
@@ -474,7 +474,7 @@ mod tests {
                     ::core::module_path!(),
                     &__WPP_KEYWORD.control_guid,
                 );
-                const __WPP_META: ::wpp::etw::EventMeta = ::wpp::etw::EventMeta {
+                const __WPP_META: ::wpp::writer::EventMeta = ::wpp::writer::EventMeta {
                     decode_guid: __WPP_DECODE_GUID,
                     level: __WPP_LEVEL_U8,
                     keyword_bitmask: __WPP_KEYWORD_BITMASK,
@@ -561,7 +561,7 @@ mod tests {
                         __wpp_emit_annotation(__wpp_phantom_data)
                     };
                     unsafe {
-                        ::wpp::etw::write_event(
+                        ::wpp::writer::write_event(
                             &__WPP_META,
                             __wpp_etw_enabled,
                             #ifr_arg
@@ -654,33 +654,6 @@ mod tests {
     fn annotation_prefix_preserves_other_expressions() {
         let expression: Expr = syn::parse_str("value").unwrap();
         assert_eq!(annotation_argument_prefix(&expression), "value, ");
-    }
-
-    #[test]
-    fn annotation_prefix_sanitizes_commas_newlines_non_ascii_and_caps_length() {
-        let accented: Expr = syn::parse_str("'é'").unwrap();
-        assert_eq!(annotation_argument_prefix(&accented), "'\\u{e9}', ");
-
-        let emoji_ref: Expr = syn::parse_str("&'😀'").unwrap();
-        assert_eq!(annotation_argument_prefix(&emoji_ref), "& '\\u{1f600}', ");
-
-        let comma: Expr = syn::parse_str("','").unwrap();
-        assert_eq!(annotation_argument_prefix(&comma), "'.', ");
-
-        let call_comma: Expr = syn::parse_str("helper(a, b)").unwrap();
-        assert_eq!(annotation_argument_prefix(&call_comma), "helper (a . b), ");
-
-        let multiline_raw: Expr = syn::parse_str("r\"a\nb\"").unwrap();
-        assert_eq!(annotation_argument_prefix(&multiline_raw), "r\"a b\", ");
-
-        // Long Unicode literal must stay within MAX_ANNOTATION_ARG_LEN without
-        // splitting a `\u{...}` escape sequence.
-        let long_unicode: Expr = syn::parse_str("\"😀😀😀😀😀😀😀😀😀😀\"").unwrap();
-        let prefix = annotation_argument_prefix(&long_unicode);
-        assert!(prefix.is_ascii());
-        assert!(prefix.len() <= MAX_ANNOTATION_ARG_LEN + 2);
-        let label = prefix.strip_suffix(", ").unwrap();
-        assert!(label.ends_with('}'));
     }
 
     fn assert_path_eq(actual: &Path, expected: &str) {

@@ -8,7 +8,7 @@ use std::{borrow::Cow, ffi::CStr, rc::Rc, sync::Arc};
 
 use SecondProvider::Keyword::*;
 use TestApp::Keyword::*;
-use wpp::{AsciiStr, Level::*, SpillStr, StackStr, Utf16Str, trace, wpp_control_guids};
+use wpp::{AsciiStr, Level::*, Utf16Str, trace, wpp_control_guids};
 
 const SOME_CONST_VALUE: usize = 1024 * 40;
 
@@ -149,13 +149,12 @@ fn main() -> Result<(), &'static str> {
     trace!(
         Info,
         Literals,
-        "Strings: ascii={}, utf16={}, stack={}, spill={}, cow={}, box={}",
+        "Strings: ascii={}, utf16={}, utf8_stack={}, cow={}, box={}",
         AsciiStr("ascii-zero-alloc"),
-        Utf16Str(native_utf16.as_slice()),
-        StackStr::<_, 4>("truncate-me"),
-        SpillStr::<_, 4>("spill-to-heap-😀"),
-        &cow_str,
-        &boxed_str
+        Utf16Str::new(native_utf16.as_slice()),
+        Utf16Str::from_utf8::<4>("truncate-me"),
+        AsciiStr(&cow_str),
+        Utf16Str::from_utf8::<16>(&boxed_str)
     );
 
     // Signed integer widths.
@@ -228,14 +227,20 @@ fn main() -> Result<(), &'static str> {
     let shared_text = String::from("rc-shared");
     trace!(
         Info,
-        Variables, "Rc fields: value={}, text={}", &shared, shared_text
+        Variables,
+        "Rc fields: value={}, text={}",
+        &shared,
+        AsciiStr(shared_text)
     );
 
     let atomic_shared = Arc::new(SampleByteState::Ready);
     let atomic_shared_text: &str = "arc-shared";
     trace!(
         Info,
-        Variables, "Arc fields: state={}, text={}", &atomic_shared, atomic_shared_text
+        Variables,
+        "Arc fields: state={}, text={}",
+        &atomic_shared,
+        AsciiStr(atomic_shared_text)
     );
 
     // Custom enum fields
@@ -264,17 +269,24 @@ fn main() -> Result<(), &'static str> {
     let name = "test-app";
     trace!(
         Info,
-        Literals, "Done: name={}, total={}, ok={}", name, total, true
+        Literals,
+        "Done: name={}, total={}, ok={}",
+        AsciiStr(name),
+        total,
+        true
     );
 
     trace!(
         Info,
-        Literals, "sample trace from app: name={}, ok={}", name, true
+        Literals,
+        "sample trace from app: name={}, ok={}",
+        Utf16Str::from_utf8::<16>(name),
+        true
     );
 
     // Generics
     let v1 = 123_i32;
-    let v2 = "another-generic-value";
+    let v2 = AsciiStr("another-generic-value");
     trace_generic_values(v1, v2);
 
     // Same trace statement with different generic types

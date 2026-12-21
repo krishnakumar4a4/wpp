@@ -10,11 +10,10 @@
 #![feature(codeview_annotation)]
 #![feature(core_os)]
 
-extern crate alloc;
 #[cfg(not(test))]
 extern crate wdk_panic;
 
-use alloc::{slice, string::String};
+use core::slice;
 
 use DriverTracer::Keyword::{Device, General};
 use wdk::nt_success;
@@ -37,6 +36,7 @@ use wdk_sys::{
 };
 use wpp::{
     Level::{Error, Info, Verbose},
+    Utf16Str,
     trace,
     wpp_control_guids,
 };
@@ -124,13 +124,13 @@ pub unsafe extern "system" fn driver_entry(
 
     // SAFETY: `registry_path` is provided by Windows and is
     // a valid `UNICODE_STRING` pointer
-    let registry_path = unsafe { unicode_string_to_string(registry_path) };
+    let registry_path = unsafe { unicode_string_as_slice(registry_path) };
 
     trace!(
         Info,
         General,
         "KMDF Driver Entry Complete! Driver Registry Parameter Key: {}",
-        registry_path.as_str()
+        Utf16Str::new(registry_path)
     );
 
     ntstatus
@@ -185,21 +185,20 @@ extern "C" fn evt_driver_unload(_driver: WDFDRIVER) {
     }
 }
 
-/// Converts a `PCUNICODE_STRING` into a Rust `String`
+/// Borrows the UTF-16 code units of a `PCUNICODE_STRING` without allocating.
 ///
 /// # Safety
 ///
-/// `unicode_string` must be a valid, aligned pointer
-unsafe fn unicode_string_to_string(unicode_string: PCUNICODE_STRING) -> String {
+/// `unicode_string` must be a valid, aligned pointer whose buffer remains valid
+/// for `'a`.
+const unsafe fn unicode_string_as_slice<'a>(unicode_string: PCUNICODE_STRING) -> &'a [u16] {
     // SAFETY: The caller guarantees `unicode_string` is a valid pointer
     let unicode_string: UNICODE_STRING = unsafe { *unicode_string };
     let number_of_slice_elements = unicode_string.Length as usize / core::mem::size_of::<WCHAR>();
     if number_of_slice_elements == 0 || unicode_string.Buffer.is_null() {
-        return String::new();
+        return &[];
     }
 
-    String::from_utf16_lossy(
-        // SAFETY: The caller guarantees `unicode_string` is a valid pointer
-        unsafe { slice::from_raw_parts(unicode_string.Buffer, number_of_slice_elements) },
-    )
+    // SAFETY: The caller guarantees `unicode_string` is a valid pointer
+    unsafe { slice::from_raw_parts(unicode_string.Buffer, number_of_slice_elements) }
 }

@@ -36,8 +36,8 @@ pub fn wpp_control_guids(input: TokenStream) -> TokenStream {
 
 /// Macro for emitting WPP traces.
 ///
-/// Trace arguments are evaluated lazily only when ETW or IFR tracing is
-/// enabled for the specified level and keyword.
+/// Trace arguments are evaluated lazily only when ETW is enabled for the
+/// specified level and keyword, or when IFR recording is active.
 ///
 /// # Example
 ///

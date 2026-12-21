@@ -1,11 +1,12 @@
 // Copyright (c) Microsoft Corporation
 // License: MIT OR Apache-2.0
 
-//! WPP software tracing runtime for Rust drivers.
+//! WPP software tracing runtime for Rust drivers and applications.
 //!
-//! Provides the runtime types and ETW bindings needed by the code generated
-//! by `wpp_control_guids!` and `trace!` macros.
-//! Uses user-mode APIs unless the `kernel_mode` feature is enabled.
+//! Provides the runtime types, ETW/IFR bindings, and field wrappers
+//! ([`WppField`], [`AsciiStr`], [`Utf16Str`]) used by [`wpp_control_guids!`]
+//! and [`trace!`]. Uses user-mode APIs unless the `kernel_mode` feature is
+//! enabled.
 
 #![no_std]
 
@@ -17,13 +18,14 @@ pub mod ifr;
 pub mod provider;
 #[doc(hidden)]
 pub mod utf16;
+#[doc(hidden)]
+pub mod writer;
 
-pub use field::{AsciiStr, SpillStr, StackStr, Utf16Str, WppField};
+pub use field::{AsciiStr, Utf16Str, WppField};
 pub use ifr::IfrState;
 #[doc(hidden)]
 pub use provider::{Keyword, KeywordInfo, assert_keyword};
 pub use provider::{Level, ProviderState};
-pub use utf16::DEFAULT_STACK_UTF16_UNITS;
 pub use wpp_macros::{WppField, trace, wpp_control_guids};
 
 /// GUID layout matching the Windows GUID structure.

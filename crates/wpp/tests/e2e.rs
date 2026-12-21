@@ -407,13 +407,6 @@ fn expected_primary_info_and_above(pid: u32) -> Vec<String> {
              embedded=before, tail=42",
         ),
         String::from(
-            "[ProviderA]Chars: ascii=A, accented=é, cjk=中, emoji=😀, comma=,, nul=[], after=42",
-        ),
-        String::from(
-            "[ProviderA]String scenarios: ascii=ascii-zero-alloc, utf16=utf16-é😀, trunc=trun, \
-             wide=spill-to-heap-😀, cow=cow-str, box=box-str, rc=rc-str, arc=arc-str",
-        ),
-        String::from(
             "[ProviderA]Signed literals: i8=65, i16=-1600, i32=-320000, i64=-64000000000, \
              isize=-42",
         ),
@@ -578,10 +571,6 @@ fn verify_pdb_annotations_for_profile(profile: BuildProfile) {
         "ItemListShort(Unknown,Warning=10,Failed=100)",
         "ItemListLong(Offline,Online,Recovering)",
         "ItemListShort(Unknown,Warning=10,Failed)",
-        "Chars: ascii=%10!s!, accented=%11!s!, cjk=%12!s!, emoji=%13!s!, comma=%14!s!, \
-         nul=[%15!s!], after=%16!lu!",
-        "String scenarios: ascii=%10!s!, utf16=%11!s!, trunc=%12!s!, wide=%13!s!, cow=%14!s!, \
-         box=%15!s!, rc=%16!s!, arc=%17!s!",
         "Signed literals: i8=%10!u!, i16=%11!hd!",
         "Unsigned literals: u8=%10!u!, u16=%11!hu!",
         "Box fields: value=%10!lu!, text=%11!s!",

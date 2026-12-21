@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation
 // License: MIT OR Apache-2.0
 
-use wpp::{Level::Info, trace};
+use wpp::{AsciiStr, Level::Info, trace};
 
 use crate::ProviderA::Keyword::Submod;
 
@@ -10,6 +10,9 @@ use crate::ProviderA::Keyword::Submod;
 pub fn emit_submodule_trace() {
     trace!(
         Info,
-        Submod, "Submodule trace: module={}, count={}", "submod", 42_u32
+        Submod,
+        "Submodule trace: module={}, count={}",
+        AsciiStr("submod"),
+        42_u32
     );
 }
