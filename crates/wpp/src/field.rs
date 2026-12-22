@@ -334,11 +334,17 @@ impl WppField for Utf16Str<'_> {
     #[inline]
     fn descriptors<'a>(&'a self, prepared: &'a Self::Prepared) -> impl DescriptorBlock + 'a {
         let byte_len = usize::from(u16::from_le_bytes(*prepared));
-        // SAFETY: `&[u16]` has no padding and `byte_len <= self.0.len() * 2`.
-        let bytes = unsafe { core::slice::from_raw_parts(self.0.as_ptr().cast::<u8>(), byte_len) };
+        // SAFETY: `&[u16]` has no padding and `size_of_val(self.0)` is its
+        // exact initialized byte length.
+        let all_bytes = unsafe {
+            core::slice::from_raw_parts(
+                self.0.as_ptr().cast::<u8>(),
+                core::mem::size_of_val(self.0),
+            )
+        };
         [
             BorrowedDescriptor::new(prepared),
-            BorrowedDescriptor::new(bytes),
+            BorrowedDescriptor::new(&all_bytes[..byte_len]),
         ]
     }
 }
@@ -627,7 +633,20 @@ const fn fnv1a_64_update(mut hash: u64, bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{AnnotationString, GUID, WppField, compute_decode_guid, compute_event_id};
+    use super::{
+        AnnotationString,
+        GUID,
+        Utf16Str,
+        WppField,
+        compute_decode_guid,
+        compute_event_id,
+    };
+
+    #[test]
+    #[should_panic]
+    fn utf16_descriptors_rejects_out_of_bounds_prepared_len() {
+        let _ = Utf16Str::new(&[]).descriptors(&[2, 0]);
+    }
 
     #[test]
     fn bool_uses_wpp_item_list_format() {
