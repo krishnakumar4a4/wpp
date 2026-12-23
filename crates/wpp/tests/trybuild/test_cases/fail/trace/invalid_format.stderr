@@ -1,0 +1,85 @@
+error: expected string literal
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:17:58
+   |
+17 |     trace!(wpp::Level::Info, Provider::Keyword::General, 42u32, 1.5);
+   |                                                          ^^^^^
+
+error: expected `,`
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:18:5
+   |
+18 |     trace!(wpp::Level::Info, Provider::Keyword::General);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: this error originates in the macro `trace` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error: expected `,` after format string
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:21:73
+   |
+21 |     trace!(wpp::Level::Info, Provider::Keyword::General, "Data: {}, {}" 42u32);
+   |                                                                         ^^^^^
+
+error: format string has 1 placeholder(s) but 0 argument(s)
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:24:58
+   |
+24 |     trace!(wpp::Level::Info, Provider::Keyword::General, "Data: {}");
+   |                                                          ^^^^^^^^^^
+
+error: format string has 2 placeholder(s) but 1 argument(s)
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:25:58
+   |
+25 |     trace!(wpp::Level::Info, Provider::Keyword::General, "Data: {}, {}", 42u32);
+   |                                                          ^^^^^^^^^^^^^^
+
+error: format string has 2 placeholder(s) but 3 argument(s)
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:26:58
+   |
+26 |     trace!(wpp::Level::Info, Provider::Keyword::General, "Data: {}, {}", 42u32, 1.5, "hey");
+   |                                                          ^^^^^^^^^^^^^^
+
+error: format string has 0 placeholder(s) but 1 argument(s)
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:27:58
+   |
+27 |     trace!(wpp::Level::Info, Provider::Keyword::General, "Data:", 42u32);
+   |                                                          ^^^^^^^
+
+error: unsupported format placeholder '{:x}'; use '{}'
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:30:58
+   |
+30 |     trace!(wpp::Level::Info, Provider::Keyword::General, "Data: {:x}", 42u32);
+   |                                                          ^^^^^^^^^^^^
+
+error: unsupported format placeholder '{:p}'; use '{}'
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:31:58
+   |
+31 |     trace!(wpp::Level::Info, Provider::Keyword::General, "Data: {:p}", 42u32);
+   |                                                          ^^^^^^^^^^^^
+
+error: unsupported format placeholder '{val}'; use '{}'
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:33:58
+   |
+33 |     trace!(wpp::Level::Info, Provider::Keyword::General, "{val}", 42u32);
+   |                                                          ^^^^^^^
+
+error: unsupported format placeholder '{0}'; use '{}'
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:34:58
+   |
+34 |     trace!(wpp::Level::Info, Provider::Keyword::General, "{0}", 42u32);
+   |                                                          ^^^^^
+
+error: unclosed '{' in format string
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:37:58
+   |
+37 |     trace!(wpp::Level::Info, Provider::Keyword::General, "Data: { ms", 1.5);
+   |                                                          ^^^^^^^^^^^^
+
+error: unmatched '}' in format string
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:38:58
+   |
+38 |     trace!(wpp::Level::Info, Provider::Keyword::General, "Data: } ms", 1.5);
+   |                                                          ^^^^^^^^^^^^
+
+error: expected string literal
+  --> tests/trybuild/test_cases/fail/trace/invalid_format.rs:42:58
+   |
+42 |     trace!(wpp::Level::Info, Provider::Keyword::General, MESSAGE);
+   |                                                          ^^^^^^^

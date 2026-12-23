@@ -18,7 +18,6 @@ pub fn generate(input: TokenStream) -> Result<TokenStream> {
         ));
     }
 
-    let (wire_type, list_type, max_value) = parse_repr(&input)?;
     let Data::Enum(data) = &input.data else {
         return Err(syn::Error::new_spanned(
             enum_name,
@@ -32,6 +31,7 @@ pub fn generate(input: TokenStream) -> Result<TokenStream> {
         ));
     }
 
+    let (wire_type, list_type, max_value) = parse_repr(&input)?;
     let mut next_value = 0_u64;
     let mut values = Vec::with_capacity(data.variants.len());
     let mut entries = Vec::with_capacity(data.variants.len());

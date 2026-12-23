@@ -12,9 +12,10 @@
       - fmtcheck    : Runs `cargo fmt -- --check` to check formatting
       - fmt         : Runs `cargo fmt` to format code
       - clippy      : Runs clippy with -D warnings across all feature combinations
-      - test        : Runs unit and macro expansion tests across all feature combinations
+      - test        : Runs unit, macro expansion and trybuild diagnostic tests across all feature combinations
       - test-stable : Runs unit tests across all feature combinations on stable
-      - macrotest-refresh : Regenerates macro expansion snapshots across all feature combinations
+      - macrotest-refresh : Regenerates macro expansion snapshots in all feature-specific subfolders
+      - trybuild-refresh  : Regenerates trybuild snapshots
       - examples    : Builds examples
       - e2e-test    : Runs end-to-end tracing tests (requires Admin privileges)
 
@@ -58,7 +59,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('all-checks', 'fmtcheck', 'fmt', 'clippy', 'test', 'test-stable', 'macrotest-refresh', 'examples', 'e2e-test')]
+    [ValidateSet('all-checks', 'fmtcheck', 'fmt', 'clippy', 'test', 'test-stable', 'macrotest-refresh', 'trybuild-refresh', 'examples', 'e2e-test')]
     [string[]]$Task = @('all-checks'),
 
     [ValidateSet('System', 'Nuget')]
@@ -101,7 +102,7 @@ function Invoke-Cmd {
     )
 
     Write-Host "> $FilePath $($Arguments -join ' ')"
-    & $FilePath @Arguments | Out-Host
+    & $FilePath @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "Command failed with exit code ${LASTEXITCODE}: $FilePath $($Arguments -join ' ')"
     }
@@ -249,7 +250,7 @@ function Invoke-InstallNugetPkg {
         $nugetArgs += @('-Version', $Version)
     }
 
-    Invoke-Cmd 'nuget' $nugetArgs
+    Invoke-Cmd 'nuget' $nugetArgs | Out-Host
 
     $pkg = Get-WdkNugetPkg $Version
     if (-not $pkg) {
@@ -370,15 +371,17 @@ function Invoke-Test {
     $umLibDir = Join-Path (Join-Path $wdkLibDir 'um') $arch
     $kmLibDir = Join-Path (Join-Path $wdkLibDir 'km') $arch
 
-    Write-Host "Using UM WPP recorder lib dir: $umLibDir"
-    Write-Host "Using KM WPP recorder lib dir: $kmLibDir"
+    $libDirs = @($umLibDir, $kmLibDir)
+    if (-not [string]::IsNullOrWhiteSpace($env:LIB)) {
+        $libDirs += $env:LIB
+    }
 
-    # Using CARGO_ENCODED_RUSTFLAGS so paths with spaces (e.g. Program Files) work and
-    # flags do not leak into examples, which rely on .cargo/config.toml based rustflags
-    $encodedRustflags = @('-L', "native=$umLibDir", '-L', "native=$kmLibDir") -join [char]0x1F
     Invoke-WithEnv @{
-        CARGO_ENCODED_RUSTFLAGS = $encodedRustflags
-        MACROTEST = $null  # Make sure macrotest does not inadvertently refresh snapshots during test runs
+        LIB = ($libDirs -join ';')
+        # Make sure macrotest and trybuild snapshots aren't
+        # inadvertently refreshed during test runs
+        MACROTEST = $null
+        TRYBUILD = $null
     } {
         foreach ($features in $FeatureArgs) {
             Invoke-Cmd 'cargo' (@($channel, 'test', '--locked') + $features)
@@ -391,6 +394,12 @@ function Invoke-MacrotestRefresh {
         foreach ($features in $FeatureArgs) {
             Invoke-Cmd 'cargo' (@('+nightly', 'test', '--locked', '-p', 'wpp', '--test', 'macrotest') + $features)
         }
+    }
+}
+
+function Invoke-TrybuildRefresh {
+    Invoke-WithEnv @{ TRYBUILD = 'overwrite' } {
+        Invoke-Cmd 'cargo' @('+nightly', 'test', '--locked', '-p', 'wpp', '--test', 'trybuild')
     }
 }
 
@@ -470,6 +479,7 @@ try {
             'test'        { Invoke-Test $wdkContentRoot }
             'test-stable' { Invoke-Test $wdkContentRoot -Stable }
             'macrotest-refresh' { Invoke-MacrotestRefresh }
+            'trybuild-refresh'  { Invoke-TrybuildRefresh }
             'examples'    { Invoke-Examples $wdkContentRoot }
             'e2e-test'    { Invoke-E2eTest }
         }

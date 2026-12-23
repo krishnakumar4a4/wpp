@@ -28,6 +28,7 @@ pub trait WppField {
     fn as_bytes(&self) -> &[u8];
 }
 
+#[diagnostic::do_not_recommend]
 impl<T: WppField + ?Sized> WppField for &T {
     const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
     const TYPE_NAME: &'static str = T::TYPE_NAME;
@@ -38,6 +39,7 @@ impl<T: WppField + ?Sized> WppField for &T {
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl<T: WppField + ?Sized> WppField for Box<T> {
     const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
     const TYPE_NAME: &'static str = T::TYPE_NAME;
@@ -48,6 +50,7 @@ impl<T: WppField + ?Sized> WppField for Box<T> {
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl<T: WppField + ?Sized> WppField for Rc<T> {
     const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
     const TYPE_NAME: &'static str = T::TYPE_NAME;
@@ -58,6 +61,7 @@ impl<T: WppField + ?Sized> WppField for Rc<T> {
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl<T: WppField + ?Sized> WppField for Arc<T> {
     const FORMAT_SPEC: &'static str = T::FORMAT_SPEC;
     const TYPE_NAME: &'static str = T::TYPE_NAME;
@@ -71,6 +75,7 @@ impl<T: WppField + ?Sized> WppField for Arc<T> {
 macro_rules! impl_wpp_field {
     ($($ty:ty => ($name:literal, $format_spec:literal)),* $(,)?) => {
         $(
+            #[diagnostic::do_not_recommend]
             impl WppField for $ty {
                 const TYPE_NAME: &'static str = $name;
                 const FORMAT_SPEC: &'static str = $format_spec;
@@ -115,6 +120,7 @@ impl_wpp_field! {
     isize => ("ItemLongLong", "!I64d!"),
 }
 
+#[diagnostic::do_not_recommend]
 impl WppField for CStr {
     const FORMAT_SPEC: &'static str = "!s!";
     const TYPE_NAME: &'static str = "ItemString";
@@ -125,6 +131,7 @@ impl WppField for CStr {
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl WppField for CString {
     const FORMAT_SPEC: &'static str = "!s!";
     const TYPE_NAME: &'static str = "ItemString";
@@ -395,12 +402,21 @@ const fn fnv1a_64_update(mut hash: u64, bytes: &[u8]) -> u64 {
 /// For `f32`, this produces an `f64`.
 /// Types that already implement `WppField`, including references to fields,
 /// pass through unchanged.
+// Custom diagnostic exists here instead of `WppField` because in the
+// `trace!` macro we check this trait not `WppField` to establish
+// whether a value supports tracing or not
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not support tracing",
+    label = "unsupported value",
+    note = "types must implement `WppField` in order to support tracing"
+)]
 pub trait IntoWppField {
     type Output: WppField;
     fn into_wpp_field(self) -> Self::Output;
 }
 
 // TODO: Can't we directly implement WppField on &str?
+#[diagnostic::do_not_recommend]
 impl IntoWppField for &str {
     type Output = CString;
 
@@ -410,6 +426,7 @@ impl IntoWppField for &str {
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl IntoWppField for alloc::string::String {
     type Output = CString;
 
@@ -419,6 +436,17 @@ impl IntoWppField for alloc::string::String {
     }
 }
 
+#[diagnostic::do_not_recommend]
+impl IntoWppField for &alloc::string::String {
+    type Output = CString;
+
+    #[inline]
+    fn into_wpp_field(self) -> CString {
+        self.as_str().into_wpp_field()
+    }
+}
+
+#[diagnostic::do_not_recommend]
 impl IntoWppField for f32 {
     type Output = f64;
 
@@ -428,6 +456,7 @@ impl IntoWppField for f32 {
     }
 }
 
+#[diagnostic::do_not_recommend]
 impl IntoWppField for &f32 {
     type Output = f64;
 
@@ -437,6 +466,9 @@ impl IntoWppField for &f32 {
     }
 }
 
+// No `do_not_recommend` here because we want
+// rustc to follow the `T: WppField` bound and
+// recommend `WppField`
 impl<T: WppField> IntoWppField for T {
     type Output = Self;
 

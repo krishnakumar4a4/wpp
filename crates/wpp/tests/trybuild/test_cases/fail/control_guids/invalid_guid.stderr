@@ -1,0 +1,23 @@
+error: GUID must have 32 hex digits
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_guid.rs:10:29
+   |
+10 | wpp_control_guids!(Provider "12345" { General });
+   |                             ^^^^^^^
+
+error: GUID contains non-hex characters
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_guid.rs:13:29
+   |
+13 | wpp_control_guids!(Provider "bcb40142-556c-4a10-8862-645dc5db128z" { General });
+   |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: expected a quoted GUID, e.g. "84bdb2e9-829e-41b3-b891-02f454bc2bd7"
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_guid.rs:16:29
+   |
+16 | wpp_control_guids!(Provider c19d02eb-52ca-4db5-a894-0a0f935d7700 { General });
+   |                             ^^^^^^^^
+
+error: duplicate control GUID
+  --> tests/trybuild/test_cases/fail/control_guids/invalid_guid.rs:21:12
+   |
+21 |     Second "5404C8BB-DFFE-493A-82E7-46ADCF7F7EB8" { General }
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
